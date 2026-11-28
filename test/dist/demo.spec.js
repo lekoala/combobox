@@ -2,6 +2,94 @@ import { expect, test } from "@playwright/test";
 
 const DEMO_HTML = "/demo/index.html";
 
+test("a search action stays available across filtering and keeps option navigation on the field", async ({
+  page,
+}) => {
+  await page.goto(DEMO_HTML);
+  const field = page.getByRole("combobox", { name: "Find a guide" });
+  const picker = page.locator(".cb-popover:popover-open");
+  const action = picker.getByRole("button", { name: "Include descriptions" });
+  const suggestion = picker.getByRole("option", { name: "Getting started" });
+
+  await field.fill("install");
+  await expect(suggestion).toHaveCount(0);
+  await expect(picker.getByRole("listbox").getByRole("button")).toHaveCount(0);
+  await page.keyboard.press("Tab");
+  await expect(action).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(action).toHaveAttribute("aria-pressed", "true");
+  await expect(suggestion).toBeVisible();
+  await expect(action).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(field).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(field).toHaveValue("Getting started");
+  await expect(picker).toHaveCount(0);
+
+  await field.fill("keyboard");
+  await page.keyboard.press("Tab");
+  await expect(action).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(field).toBeFocused();
+  await expect(picker).toHaveCount(0);
+});
+
+test("badges sit below the input and clear all updates the native multiple select", async ({ page }) => {
+  await page.goto(DEMO_HTML);
+  const source = page.locator("#teams");
+  const field = page.getByRole("combobox", { name: "Project teams" });
+  const control = page.locator("#teams-widget .cb-control");
+  const chips = page.locator("#teams-widget .cb-chips");
+  const picker = page.locator(".cb-popover:popover-open");
+  const clear = picker.getByRole("button", { name: "Clear all teams" });
+  await expect(source).toHaveValues(["research", "engineering"]);
+  const fieldBox = await field.boundingBox();
+  const chipsBox = await chips.boundingBox();
+  expect(chipsBox.y).toBeGreaterThanOrEqual(fieldBox.y + fieldBox.height);
+
+  await field.focus();
+  await expect(control).toHaveCSS("outline-style", "none");
+  await expect(field).toHaveCSS("outline-style", "solid");
+  await page.keyboard.press("ArrowLeft");
+  const engineering = chips.locator(".cb-chip", { hasText: "Engineering" });
+  await expect(engineering).toBeFocused();
+  await expect(engineering).toHaveCSS("outline-style", "solid");
+  await expect(field).toHaveCSS("outline-style", "none");
+  await page.keyboard.press("Delete");
+  await expect(source).toHaveValues(["research"]);
+
+  await field.fill("unknown");
+  await expect(picker.getByRole("option")).toHaveCount(0);
+  await expect(clear).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(clear).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(source).toHaveValues([]);
+  await expect(chips).toBeEmpty();
+  await expect(field).toBeFocused();
+  await expect(picker).toHaveCount(0);
+  expect(await source.evaluate((select) => new FormData(select.form).getAll(select.name))).toEqual([]);
+
+  await field.press("ArrowDown");
+  await expect(picker).toHaveCount(1);
+  await expect(clear).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Reset demo form" }).click();
+  await expect(source).toHaveValues(["research", "engineering"]);
+  await field.focus();
+  await expect(clear).toBeVisible();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Submit demo form" })).toBeFocused();
+  await expect(picker).toHaveCount(0);
+  await expect(source).toHaveValues(["research", "engineering"]);
+
+  await field.focus();
+  await clear.click();
+  await expect(source).toHaveValues([]);
+});
+
 test("demo page works over http(s) from the dist bundle in enhanced mode", async ({ page }) => {
   await page.goto(DEMO_HTML);
 
@@ -29,6 +117,10 @@ test("demo page respects ?native=1 fallback from the dist bundle", async ({ page
   expect(modes.length).toBeGreaterThan(5);
   expect(modes.every((mode) => mode === "fallback")).toBe(true);
   await expect(page.locator("#support-status")).toHaveText(/Basic fallback forced/);
+  await expect(page.locator("#guide-search")).toHaveAttribute("list", "guides");
+  await expect(page.locator("#teams")).toBeVisible();
+  await expect(page.locator("#teams")).toHaveValues(["research", "engineering"]);
+  await expect(page.locator("#teams-help")).toBeHidden();
 });
 
 test("demo page works directly from file:// via the dist bundle", async ({ page }) => {

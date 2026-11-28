@@ -30,7 +30,8 @@
       <a href="./service-options.html">Service options</a> ·
       <a href="./directory-picker.html">Directory picker</a> ·
       <a href="./place-picker.html">Place picker</a> ·
-      <a href="./position-modes.html">Position modes</a>
+      <a href="./position-modes.html">Position modes</a> ·
+      <a href="#picker-composition">Picker composition</a>
     </p>
 
     <p class="demo-note">
@@ -512,6 +513,45 @@
         <output id="plans-status" class="demo-events">Legacy 2019 and Starter (2019 legacy) are locked chips.</output>
       </section>
 
+      <section class="demo-card" id="picker-composition">
+        <h2>22. Search tools above suggestions</h2>
+        <label for="guide-search">Find a guide</label>
+        <combo-box id="guide-widget">
+          <input id="guide-search" name="guide" list="guides" placeholder="Search guides…">
+          <datalist id="guides">
+            <option value="Getting started" data-description="Install and configure the library"></option>
+            <option value="Keyboard shortcuts" data-description="Navigate suggestions and chips"></option>
+            <option value="Form integration" data-description="Submit and reset native form values"></option>
+          </datalist>
+        </combo-box>
+        <template id="guide-actions">
+          <div class="demo-picker-actions demo-picker-actions-header">
+            <button type="button" aria-pressed="false">Include descriptions</button>
+          </div>
+        </template>
+      </section>
+
+      <section class="demo-card">
+        <h2>23. Badges below the field</h2>
+        <label for="teams">Project teams</label>
+        <combo-box id="teams-widget" class="demo-chips-below" placeholder="Find a team…">
+          <select id="teams" name="teams[]" multiple>
+            <option value="research" selected>Research</option>
+            <option value="engineering" selected>Engineering</option>
+            <option value="design">Design</option>
+            <option value="support">Support</option>
+          </select>
+        </combo-box>
+        <p class="demo-note" id="teams-help" hidden>
+          Use the badge buttons to remove a team, or Tab from the open field to Clear all teams.
+        </p>
+        <template id="teams-actions">
+          <div class="demo-picker-actions demo-picker-actions-footer" hidden>
+            <button type="button">Clear all teams</button>
+          </div>
+        </template>
+      </section>
+
       <section class="demo-card">
         <h2>Event / extension log</h2>
         <p class="demo-note">
@@ -521,7 +561,7 @@
         <output id="events" class="demo-events">Waiting for events…</output>
       </section>
 
-      <button type="submit">Submit demo form</button>
+      <button type="submit" id="demo-submit">Submit demo form</button>
       <input type="reset" value="Reset demo form" class="demo-reset" />
     </form>
   </main>
@@ -540,6 +580,96 @@
       for (const wrapper of document.querySelectorAll("#demo-form combo-box")) {
         wrapper.configure({ coordinateSpace: "document", ...(forceNative ? { mode: "fallback" } : {}) });
       }
+
+      const guideWidget = document.getElementById("guide-widget");
+      const teamsWidget = document.getElementById("teams-widget");
+      let includeDescriptions = false;
+      guideWidget.configure({
+        match(item, query) {
+          const term = query.toLowerCase();
+          return item.label.toLowerCase().includes(term) ||
+            (includeDescriptions && (item.data.description ?? "").toLowerCase().includes(term));
+        },
+      });
+
+      // The popover is portaled. Connect the authored button to the demo's
+      // tab order explicitly, leaving option navigation on the field.
+      function addPickerAction(combo, templateId, position, focusNext, signal) {
+        const actions = document.getElementById(templateId).content.firstElementChild.cloneNode(true);
+        const button = actions.querySelector("button");
+        combo.listbox[position](actions);
+
+        // Keep pointer activation on the field while allowing native click,
+        // including the click synthesized after a touch.
+        button.addEventListener("mousedown", (event) => event.preventDefault());
+
+        combo.input.addEventListener("keydown", (event) => {
+          if (event.key !== "Tab" || event.shiftKey || event.isComposing ||
+              !combo.isOpen() || actions.hidden || button.disabled) return;
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          button.focus();
+        }, { capture: true, signal });
+
+        button.addEventListener("keydown", (event) => {
+          if (event.key === "Escape" || (event.key === "Tab" && event.shiftKey)) {
+            event.preventDefault();
+            combo.input.focus();
+            if (event.key === "Escape") combo.hide();
+          } else if (event.key === "Tab") {
+            event.preventDefault();
+            combo.hide();
+            focusNext();
+          }
+        });
+        button.addEventListener("blur", (event) => {
+          if (event.relatedTarget !== combo.input && combo.isOpen()) combo.hide();
+        });
+        return { actions, button };
+      }
+
+      // configure() can replace an already-upgraded engine. Bind to the new
+      // generated nodes on ready and release listeners on the old source/input.
+      function onPickerReady(widget, setup) {
+        let listeners;
+        widget.addEventListener("combobox:ready", ({ detail: { combobox } }) => {
+          listeners?.abort();
+          listeners = new AbortController();
+          setup(combobox, listeners.signal);
+        });
+      }
+
+      onPickerReady(guideWidget, (guide, signal) => {
+        if (guide.mode !== "enhanced") return;
+        const { button } = addPickerAction(guide, "guide-actions", "before", () => {
+          (teamsWidget.combobox?.input ?? teamsWidget.source).focus();
+        }, signal);
+        button.setAttribute("aria-pressed", String(includeDescriptions));
+        button.addEventListener("click", () => {
+          includeDescriptions = !includeDescriptions;
+          button.setAttribute("aria-pressed", String(includeDescriptions));
+          void guide.search(guide.input.value);
+        });
+      });
+
+      onPickerReady(teamsWidget, (teams, signal) => {
+        const enhanced = teams.mode === "enhanced";
+        document.getElementById("teams-help").hidden = !enhanced;
+        if (!enhanced) return;
+        const { actions, button } = addPickerAction(teams, "teams-actions", "after", () => {
+          document.getElementById("demo-submit").focus();
+        }, signal);
+        const updateClear = () => {
+          actions.hidden = !teams.source.querySelector("option:checked:enabled");
+          button.disabled = teams.input.matches(":disabled, [readonly]");
+        };
+        teams.source.addEventListener("combobox:beforeopen", updateClear, { signal });
+        teams.source.addEventListener("change", updateClear, { signal });
+        button.addEventListener("click", async () => {
+          teams.input.focus();
+          if (await teams.clear()) teams.hide();
+        });
+      });
 
       document.getElementById("tags-widget").configure({
         createFilter(value) {

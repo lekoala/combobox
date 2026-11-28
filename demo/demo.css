@@ -68,3 +68,75 @@
   background: white;
   cursor: pointer;
 }
+
+.demo-chips-below .cb-control-multiple {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.5rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.demo-chips-below .cb-control-multiple:has(.cb-input:focus-visible) {
+  outline: none;
+}
+
+.demo-chips-below .cb-input {
+  grid-area: 1 / 1 / 2 / 3;
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: var(--cb-control-height);
+  padding-inline: 0.75rem 2rem;
+  border: 1px solid var(--cb-border-color);
+  border-radius: var(--cb-border-radius);
+  background: var(--cb-bg);
+}
+
+.demo-chips-below .cb-input:focus-visible {
+  outline: var(--cb-focus-width) solid var(--cb-focus-color);
+  outline-offset: calc(-1 * var(--cb-focus-width));
+}
+
+.demo-chips-below .cb-input[aria-expanded="true"] {
+  border-color: var(--cb-focus-color);
+}
+
+.demo-chips-below .cb-control::after {
+  grid-area: 1 / 2;
+  margin-inline-end: 0.75rem;
+}
+
+.demo-chips-below .cb-chips:not(:empty) {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.demo-picker-actions {
+  padding: 0.5rem;
+}
+
+.demo-picker-actions-header {
+  border-block-end: 1px solid var(--cb-border-color);
+}
+
+.demo-picker-actions-footer {
+  border-block-start: 1px solid var(--cb-border-color);
+}
+
+.demo-picker-actions button {
+  padding: 0.375rem 0.75rem;
+  border: 1px solid var(--cb-border-color);
+  border-radius: var(--cb-border-radius);
+  background: var(--cb-bg);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.demo-picker-actions button[aria-pressed="true"] {
+  font-weight: 700;
+  border-color: currentColor;
+}

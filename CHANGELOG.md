@@ -4,6 +4,12 @@ All notable changes to `@lekoala/combobox` are documented here.
 
 The changelog highlights user-facing changes rather than listing every build, dependency, or test commit. Versions and dates follow the GitHub releases.
 
+## [Unreleased]
+
+### Documentation
+
+- The main demo shows application-authored picker actions above and below the suggestions, including a Clear all teams button, and a CSS layout with selection badges below the search field.
+
 ## [0.8.3] - 2026-11-27
 
 ### Fixed

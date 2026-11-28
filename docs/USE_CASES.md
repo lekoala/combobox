@@ -244,6 +244,15 @@ with cancellation (async `guards.clear`) + native value events.
 
 The clear UI is application-authored (no core auto-injected clear button); it lives wherever the app wants — near the label, in the control wrapper or on an external button — and calls `clear()`.
 
+The [picker composition demo](../demo/index.html#picker-composition) places
+a search-mode button above the suggestions and a **Clear all teams** button
+after them. Both buttons are siblings of the listbox inside the popover, so
+filtering rebuilds the suggestions without removing the buttons. The demo wires
+Tab to the action, Shift+Tab back to the field and Escape to close and return
+focus to the field. The team badges sit below the field through CSS. The picker
+is still anchored to the whole control, including the badge row. In fallback
+mode the original datalist and multiple select provide the native interaction.
+
 ## UC8b — Guarded mutations (business rules + confirmations)
 
 Real application requirement: an email list must not combine `mr.x` and `ms.x`, and destructive actions need a confirmation dialog without blocking the renderer.
