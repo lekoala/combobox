@@ -2931,6 +2931,9 @@ export class Combobox {
       return { committed: false, blockedBy: "superseded", commitEpoch: this.#commitEpoch };
     }
 
+    // Every mutating branch below replaces this with the epoch returned by
+    // #commit()/#dispatchNativeValueEvents(). Never re-read #commitEpoch after
+    // the native events: a listener may already have started a newer commit.
     let commitEpoch = this.#commitEpoch;
     if (this.isSelect) {
       // A transient result becomes native state only after beforeselect has
