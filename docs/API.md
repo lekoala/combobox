@@ -85,9 +85,16 @@ Three states stay distinct and must not be collapsed into one another:
 
 ### Result state
 
+The observable state is exposed through read-only getters; mutation goes
+through the documented methods (`search`, `setQuery`, `setResults`, `select`,
+`remove`, `move`, …). Assigning `combobox.loading = false` or reaching for the
+lifecycle controller is not part of the API.
+
 - `combobox.loading` is true while a remote `load()` is in flight.
 - `combobox.creating` is true while an async `create()` callback is in flight.
 - `combobox.busy` is the merged view (`loading || creating`) used by rendering and navigation. A pending creation and a pending remote load are independent: whichever settles first never clears the other's state.
+- `combobox.query` is the applied search; `combobox.activeIndex`, `combobox.filteredItems` and `combobox.results` are read-only views.
+- `combobox.disposed` is true once `dispose()` ran or a replacement instance took over the source.
 
 ### Lifecycle
 

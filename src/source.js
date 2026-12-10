@@ -242,7 +242,9 @@ export function fieldsFor(combobox) {
  * @param {import("./combobox.js").Combobox} combobox
  * @param {import("./helpers.js").ComboboxItem[]} normalized
  * @param {{ preserveSelected?: boolean }} [options]
- * @returns {void}
+ * @returns {Set<HTMLOptionElement> | null} The selected nodes kept across the
+ *   replacement (select-backed only); the caller owns the selection-order
+ *   reconciliation.
  */
 export function replaceCatalogue(combobox, normalized, { preserveSelected = combobox.isSelect } = {}) {
   const { isSelect, isMultiple, options, datalist } = combobox;
@@ -287,15 +289,40 @@ export function replaceCatalogue(combobox, normalized, { preserveSelected = comb
     /** @type {Array<PreservedItem | import("./helpers.js").ComboboxItem>} */
     const catalog = [...preservedItems, ...normalized];
 
+    // One cache for the whole rebuild: label → group. A group lookup stays O(1)
+    // instead of rescanning the select's children for every option (which made
+    // large grouped catalogues quadratic).
+    /** @type {Map<string, HTMLOptGroupElement>} */
+    const groups = new Map();
+    /**
+     * @param {string} label
+     * @param {HTMLOptGroupElement | null} groupNode
+     * @returns {HTMLOptGroupElement}
+     */
+    const groupForCatalogue = (label, groupNode) => {
+      if (groupNode) {
+        if (groupNode.parentNode !== select) select.append(groupNode);
+        if (!groups.has(label)) groups.set(label, groupNode);
+        return groupNode;
+      }
+      let group = groups.get(label);
+      if (!group) {
+        group = document.createElement("optgroup");
+        group.label = label;
+        if (groupDisabled.get(label)) group.disabled = true;
+        select.append(group);
+        groups.set(label, group);
+      }
+      return group;
+    };
+
     if (emptyOption && !isMultiple && !preservedSet.has(emptyOption)) select.append(emptyOption);
     for (const item of catalog) {
+      const groupLabel = item.group || "";
       if (item.option instanceof HTMLOptionElement) {
-        appendGrouped(
-          select,
-          item.option,
-          item.group || "",
-          /** @type {PreservedItem} */ (item).groupNode ?? null,
-        );
+        const groupNode = /** @type {PreservedItem} */ (item).groupNode ?? null;
+        if (groupLabel) groupForCatalogue(groupLabel, groupNode).append(item.option);
+        else select.append(item.option);
         continue;
       }
       // An empty value is a legitimate option only when allowEmptyOption
@@ -303,18 +330,15 @@ export function replaceCatalogue(combobox, normalized, { preserveSelected = comb
       if (!item.value && !options.allowEmptyOption) continue;
       const option = new Option(item.label, item.value, Boolean(item.selected), Boolean(item.selected));
       applyItemToOption(option, item);
-      appendGrouped(select, option, item.group || "", null, groupDisabled.get(item.group || "") ?? false);
+      if (groupLabel) groupForCatalogue(groupLabel, null).append(option);
+      else select.append(option);
     }
-    // Drop remembered order entries whose nodes left the catalogue; newly
-    // selected fresh nodes join in catalogue order.
-    combobox.selectionOrder = combobox.selectionOrder.filter((option) => preservedSet.has(option));
-    for (const option of select.selectedOptions) {
-      if (!combobox.selectionOrder.includes(option)) combobox.selectionOrder.push(option);
-    }
-    return;
+    // The caller reconciles the remembered order: this module only rebuilds
+    // the native catalogue and reports which selected nodes survived.
+    return preservedSet;
   }
 
-  if (!datalist) return;
+  if (!datalist) return null;
   datalist.replaceChildren();
   for (const item of normalized) {
     const option = document.createElement("option");
@@ -323,6 +347,7 @@ export function replaceCatalogue(combobox, normalized, { preserveSelected = comb
     if (item.data) Object.assign(option.dataset, item.data);
     datalist.append(option);
   }
+  return null;
 }
 
 /**

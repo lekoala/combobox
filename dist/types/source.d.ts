@@ -93,11 +93,13 @@ export declare function fieldsFor(combobox: import("./combobox.js").Combobox): i
  * @param {import("./combobox.js").Combobox} combobox
  * @param {import("./helpers.js").ComboboxItem[]} normalized
  * @param {{ preserveSelected?: boolean }} [options]
- * @returns {void}
+ * @returns {Set<HTMLOptionElement> | null} The selected nodes kept across the
+ *   replacement (select-backed only); the caller owns the selection-order
+ *   reconciliation.
  */
 export declare function replaceCatalogue(combobox: import("./combobox.js").Combobox, normalized: import("./helpers.js").ComboboxItem[], { preserveSelected }?: {
     preserveSelected?: boolean;
-}): void;
+}): Set<HTMLOptionElement> | null;
 /**
  * Materialize one catalogue option on its native select. Each catalogue entry
  * is its own identity: an existing value never short-circuits a fresh option,

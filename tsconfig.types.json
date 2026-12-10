@@ -10,6 +10,7 @@
     "declaration": true,
     "emitDeclarationOnly": true,
     "declarationMap": true,
+    "stripInternal": true,
     "esModuleInterop": true,
     "rootDir": "src",
     "outDir": "dist/types"

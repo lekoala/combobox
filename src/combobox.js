@@ -62,6 +62,17 @@ import {
  */
 
 /**
+ * Result of one selection commit. `commitEpoch` is the epoch produced by the
+ * native mutation itself, so a listener that starts a newer commit synchronously
+ * can never make this operation claim that newer authority. `blockedBy` names
+ * why nothing mutated.
+ * @typedef {Object} SelectionCommit
+ * @property {boolean} committed
+ * @property {number} commitEpoch
+ * @property {"vetoed" | "superseded" | "disposed"} [blockedBy]
+ */
+
+/**
  * Result of the single creation pipeline. `commitEpoch` is the authority the
  * operation itself produced (or the unchanged authority when it committed
  * nothing), so the post-creation cleanup compares epochs instead of inferring
@@ -547,6 +558,34 @@ export class Combobox {
   /** @type {Picker | null} */
   #picker = null;
 
+  /** @type {AbortController} */
+  #abortController = new AbortController();
+
+  #activeIndex = -1;
+
+  /** @type {import("./helpers.js").ComboboxItem[]} */
+  #filteredItems = [];
+
+  /** @type {import("./helpers.js").ComboboxItem[] | null} */
+  #results = null;
+
+  /** @type {HTMLOptionElement[]} */
+  #selectionOrder = [];
+
+  /** @type {string | null} */
+  #nextCursor = null;
+
+  #loading = false;
+
+  #creating = false;
+
+  /** @type {*} */
+  #loadError = null;
+
+  #query = "";
+
+  #composing = false;
+
   /**
    * Read the current default UI messages. Returns a shallow copy; mutating
    * the result does not affect the engine.
@@ -687,36 +726,17 @@ export class Combobox {
     this.source = element;
     this.isSelect = element instanceof HTMLSelectElement;
     this.isMultiple = this.isSelect && element.multiple;
-    this.abortController = new AbortController();
-    this.activeIndex = -1;
-    /** @type {import("./helpers.js").ComboboxItem[]} */
-    this.filteredItems = [];
-    // Remote/custom results are deliberately transient. The native select is
-    // the selection/value owner, not a cache for every server result.
-    /** @type {import("./helpers.js").ComboboxItem[] | null} */
-    this.results = null;
     // For a <select>, option identity is the HTMLOptionElement itself; a
-    // duplicate `value` does not collapse identities. `selectionOrder` holds
-    // option references (in source order initially), `value` is payload only.
-    /** @type {HTMLOptionElement[]} */
-    this.selectionOrder = this.isSelect ? Array.from(this.#selectSource().selectedOptions) : [];
-    /** @type {string | null} */
-    this.nextCursor = null;
-    this.loading = false;
-    // A remote load and an async creation own the same result area but are
-    // independent operations: finishing one must never clear the other's
-    // pending state (`busy` merges them for rendering only).
-    this.creating = false;
-    /** @type {*} */
-    this.loadError = null;
-    this.query = "";
+    // duplicate `value` does not collapse identities. The remembered order
+    // holds option references (in source order initially); `value` is payload
+    // only.
+    this.#selectionOrder = this.isSelect ? Array.from(this.#selectSource().selectedOptions) : [];
     this.id = ++uid;
     this.mode =
       /** @type {ComboboxOptions & { mode?: "fallback" }} */ (options).mode === "fallback" ||
       !Combobox.supported
         ? "fallback"
         : "enhanced";
-    this.composing = false;
 
     /** @type {ResolvedOptions} */
     this.options = /** @type {ResolvedOptions} */ ({
@@ -927,10 +947,10 @@ export class Combobox {
         this.#editEpoch++;
       },
       {
-        signal: this.abortController.signal,
+        signal: this.#abortController.signal,
       },
     );
-    button.addEventListener("click", add, { signal: this.abortController.signal });
+    button.addEventListener("click", add, { signal: this.#abortController.signal });
     input.addEventListener(
       "keydown",
       (event) => {
@@ -939,7 +959,7 @@ export class Combobox {
           add();
         }
       },
-      { signal: this.abortController.signal },
+      { signal: this.#abortController.signal },
     );
 
     control.append(input, button);
@@ -1166,7 +1186,7 @@ export class Combobox {
           event.preventDefault();
           this.#inputEl().focus();
         },
-        { signal: this.abortController.signal },
+        { signal: this.#abortController.signal },
       );
     }
   }
@@ -1176,15 +1196,15 @@ export class Combobox {
   }
 
   #items() {
-    if (!this.results) return this.#sourceItems();
+    if (!this.#results) return this.#sourceItems();
 
-    if (!this.isSelect) return this.results;
+    if (!this.isSelect) return this.#results;
 
     const byValue = new Map();
     for (const option of this.#selectSource().options) {
       if (!byValue.has(option.value)) byValue.set(option.value, option);
     }
-    return this.results.map((item) => {
+    return this.#results.map((item) => {
       // Option identity is the element, never the value string, so transient
       // items resolve their selected state through their exact option. A plain
       // value falls back to the first matching source option.
@@ -1212,7 +1232,120 @@ export class Combobox {
    * @returns {boolean}
    */
   get busy() {
-    return this.loading || this.creating;
+    return this.#loading || this.#creating;
+  }
+
+  /**
+   * The rendered active row index, or -1 when none is active.
+   * @public
+   * @returns {number}
+   */
+  get activeIndex() {
+    return this.#activeIndex;
+  }
+
+  /**
+   * The current result store after the match/filter/score/sort pipeline. The
+   * array is a read-only view: mutate it through the public API.
+   * @public
+   * @returns {import("./helpers.js").ComboboxItem[]}
+   */
+  get filteredItems() {
+    return this.#filteredItems;
+  }
+
+  /**
+   * Transient remote/custom results, or `null` when the source catalogue is
+   * authoritative. Read-only view.
+   * @public
+   * @returns {import("./helpers.js").ComboboxItem[] | null}
+   */
+  get results() {
+    return this.#results;
+  }
+
+  /**
+   * The remembered selection order (option identities, never values).
+   * Read-only view; use `move()` to reorder.
+   * @public
+   * @returns {HTMLOptionElement[]}
+   */
+  get selectionOrder() {
+    return this.#selectionOrder;
+  }
+
+  /**
+   * The cursor returned by the last paged remote load, or null.
+   * @public
+   * @returns {string | null}
+   */
+  get nextCursor() {
+    return this.#nextCursor;
+  }
+
+  /**
+   * True while a remote `load()` is in flight.
+   * @public
+   * @returns {boolean}
+   */
+  get loading() {
+    return this.#loading;
+  }
+
+  /**
+   * True while an async `create()` callback is in flight.
+   * @public
+   * @returns {boolean}
+   */
+  get creating() {
+    return this.#creating;
+  }
+
+  /**
+   * The last remote load error, or null once the error row is cleared.
+   * @public
+   * @returns {*}
+   */
+  get loadError() {
+    return this.#loadError;
+  }
+
+  /**
+   * The search applied to the result store (distinct from the visible input
+   * text). Read-only; use `search()`/`setQuery()`.
+   * @public
+   * @returns {string}
+   */
+  get query() {
+    return this.#query;
+  }
+
+  /**
+   * Whether an IME composition owns the interaction input.
+   * @public
+   * @returns {boolean}
+   */
+  get composing() {
+    return this.#composing;
+  }
+
+  /**
+   * True once `dispose()` ran (or a replacement construction took over).
+   * @public
+   * @returns {boolean}
+   */
+  get disposed() {
+    return this.#abortController.signal.aborted;
+  }
+
+  /**
+   * Replace the remembered selection order. Internal seam for the
+   * `<combo-box>` wrapper rebuild path; not part of the public API.
+   * @internal
+   * @param {HTMLOptionElement[]} order
+   */
+  setSelectionOrder(order) {
+    this.#selectionOrder = order;
   }
 
   /**
@@ -1248,7 +1381,7 @@ export class Combobox {
    * @returns {this}
    */
   setResults(items) {
-    this.results = Array.from(items || [], (item) => toItem(item, this.#fields())).filter(
+    this.#results = Array.from(items || [], (item) => toItem(item, this.#fields())).filter(
       (item) => item !== null,
     );
     return this;
@@ -1257,12 +1390,12 @@ export class Combobox {
   clearResults() {
     this.#searchEpoch++;
     this.#loadController?.abort();
-    this.loading = false;
-    this.nextCursor = null;
-    this.results = null;
+    this.#loading = false;
+    this.#nextCursor = null;
+    this.#results = null;
     // A failed load is scoped to the newest search: any later local query,
     // successful load or explicit clear drops the stale error row.
-    this.loadError = null;
+    this.#loadError = null;
     return this;
   }
 
@@ -1307,7 +1440,8 @@ export class Combobox {
       (item) => item !== null,
     );
 
-    replaceCatalogue(this, normalized, { preserveSelected });
+    const preserved = replaceCatalogue(this, normalized, { preserveSelected });
+    if (preserved) this.#reconcileSelectionOrder(preserved);
 
     this.clearResults();
     if (this.mode === "enhanced") this.refresh();
@@ -1427,7 +1561,7 @@ export class Combobox {
   }
 
   #bind() {
-    const signal = this.abortController.signal;
+    const signal = this.#abortController.signal;
 
     // Persistent listeners go through #handleEvent so no per-render closure is
     // ever added. #renderList/#renderChips stay listener-free.
@@ -1590,10 +1724,10 @@ export class Combobox {
           if (!this.#alive()) return;
           if (event.defaultPrevented) return;
           if (this.isSelect) {
-            this.selectionOrder = Array.from(this.#selectSource().selectedOptions);
+            this.#selectionOrder = Array.from(this.#selectSource().selectedOptions);
             this.#inputEl().value = "";
           }
-          this.query = this.isSelect ? "" : this.source.value;
+          this.#query = this.isSelect ? "" : this.source.value;
           this.refresh();
           this.#resetPending = false;
         });
@@ -1651,10 +1785,10 @@ export class Combobox {
         return;
       }
       case "compositionstart":
-        this.composing = true;
+        this.#composing = true;
         return;
       case "compositionend":
-        this.composing = false;
+        this.#composing = false;
         return;
       case "keydown":
         return this.#onInputKeyDown(/** @type {KeyboardEvent} */ (event));
@@ -1730,7 +1864,7 @@ export class Combobox {
    * @returns {boolean}
    */
   #activateCurrent() {
-    const active = this.visibleItems[this.activeIndex];
+    const active = this.visibleItems[this.#activeIndex];
     if (active) {
       this.#activateItem(active);
       return true;
@@ -1808,7 +1942,7 @@ export class Combobox {
           this.isSelect &&
           this.isMultiple &&
           this.options.createOnBlur &&
-          !this.composing &&
+          !this.#composing &&
           !this.#isLocked()
         ) {
           const value = this.#inputEl().value;
@@ -1850,7 +1984,7 @@ export class Combobox {
   #onInputKeyDown(event) {
     // While an IME owns the input, every key remains native: navigation must
     // not move active state/focus, and editing keys must not remove chips.
-    if (event.isComposing || this.composing) return;
+    if (event.isComposing || this.#composing) return;
 
     // A locked source keeps only non-mutating keys: Escape/Tab close a picker
     // opened programmatically, ArrowLeft reaches the chips. Navigation would
@@ -1882,7 +2016,7 @@ export class Combobox {
       event.preventDefault();
       if (!this.isOpen()) this.search(this.#inputEl().value, { show: true, reason: "keyboard" });
       const down = event.key === "PageDown";
-      const base = this.activeIndex < 0 ? (down ? -1 : 0) : this.activeIndex;
+      const base = this.#activeIndex < 0 ? (down ? -1 : 0) : this.#activeIndex;
       const distance = base + (down ? this.#pageSize() : -this.#pageSize());
       this.#setActive(this.#nearestSelectable(distance, down ? 1 : -1));
       return;
@@ -1899,7 +2033,7 @@ export class Combobox {
     // tabSelect deals with an open picker, not with the open state itself.
     // preventDefault() only fires when a commit is actually possible; otherwise
     // Tab keeps its native focus-traversal behavior. IME composition is never a
-    // commit (this.composing mirrors the blur handler) and always falls through
+    // commit (this.#composing mirrors the blur handler) and always falls through
     // to native Tab. An open top-layer popover traps sequential focus in some
     // engines (Firefox keeps focus inside an open manual popover), so whenever
     // Tab does not commit it still closes the picker before letting traversal
@@ -1959,20 +2093,20 @@ export class Combobox {
     if (this.mode !== "enhanced" || !this.#alive()) return;
 
     const searchEpoch = ++this.#searchEpoch;
-    this.query = String(query ?? "");
+    this.#query = String(query ?? "");
     const closeEpoch = this.#closeEpoch;
     const canShow = () => show && closeEpoch === this.#closeEpoch && !this.#resetPending;
     // A new search intent supersedes any pending remote one, even when
     // beforefilter is cancelled below: a stale response must never overwrite
     // results the application supplies from its handler.
     this.#loadController?.abort();
-    this.loading = false;
+    this.#loading = false;
 
     const before = emit(
       this.#inputEl(),
       "beforefilter",
       {
-        query: this.query,
+        query: this.#query,
         combobox: this,
         source: this.source,
         reason,
@@ -1986,19 +2120,19 @@ export class Combobox {
     // intent is authoritative and this one must not apply stale results.
     if (searchEpoch !== this.#searchEpoch) return;
 
-    if (this.#shouldLoad(this.query)) {
-      await this.#load(this.query, { debounce: reason === "input", show: canShow });
+    if (this.#shouldLoad(this.#query)) {
+      await this.#load(this.#query, { debounce: reason === "input", show: canShow });
       if (!this.#alive() || searchEpoch !== this.#searchEpoch || this.#resetPending) return;
     } else {
       // A local query should not keep stale remote results around.
       if (typeof this.options.load === "function") this.clearResults();
     }
 
-    this.#applyFilter(this.query);
+    this.#applyFilter(this.#query);
     emit(this.#inputEl(), "filter", {
-      query: this.query,
+      query: this.#query,
       combobox: this,
-      items: this.filteredItems,
+      items: this.#filteredItems,
       source: this.source,
     });
 
@@ -2017,7 +2151,7 @@ export class Combobox {
   setQuery(value, { show = true, reason = "api" } = {}) {
     const query = String(value ?? "");
     if (this.mode === "fallback") {
-      this.query = query;
+      this.#query = query;
       if (!this.isSelect) this.source.value = query;
       return Promise.resolve();
     }
@@ -2048,12 +2182,12 @@ export class Combobox {
    */
   applyFilter(query = "", { show = false } = {}) {
     if (this.mode !== "enhanced" || !this.#alive()) return this;
-    this.query = String(query ?? "");
-    this.#applyFilter(this.query);
+    this.#query = String(query ?? "");
+    this.#applyFilter(this.#query);
     emit(this.#inputEl(), "filter", {
-      query: this.query,
+      query: this.#query,
       combobox: this,
-      items: this.filteredItems,
+      items: this.#filteredItems,
       source: this.source,
       manual: true,
     });
@@ -2078,12 +2212,12 @@ export class Combobox {
    */
   async #load(query, { cursor = null, append = false, debounce = false, show = () => false } = {}) {
     if (!this.#alive()) return false;
-    if (!append) this.nextCursor = null;
+    if (!append) this.#nextCursor = null;
     this.#loadController?.abort();
     this.#loadController = new AbortController();
     const signal = this.#loadController.signal;
-    this.loading = false;
-    this.loadError = null;
+    this.#loading = false;
+    this.#loadError = null;
 
     if (debounce && Number(this.options.debounce) > 0) {
       try {
@@ -2106,7 +2240,7 @@ export class Combobox {
     );
     if (before.defaultPrevented || signal.aborted || !this.#alive() || this.#resetPending) return false;
 
-    this.loading = true;
+    this.#loading = true;
     this.#renderLoading();
     if (show()) this.show();
 
@@ -2122,12 +2256,12 @@ export class Combobox {
 
       const items = Array.isArray(result) ? result : result?.items;
       if (items) {
-        const merged = append && this.results ? [...this.results, ...items] : items;
+        const merged = append && this.#results ? [...this.#results, ...items] : items;
         this.setResults(merged);
       }
       // Keep the cursor contract open for future paged loading without
       // implementing virtual/infinite scrolling in the core.
-      this.nextCursor = Array.isArray(result) ? null : (result?.cursor ?? null);
+      this.#nextCursor = Array.isArray(result) ? null : (result?.cursor ?? null);
 
       emit(this.source, "combobox:load", {
         query,
@@ -2142,7 +2276,7 @@ export class Combobox {
       // The error row mirrors loading: it replaces the list for this query and
       // is cleared by the next successful load or local search. Long-lived
       // selection lives on the native source and is untouched by a failed load.
-      this.loadError = caught;
+      this.#loadError = caught;
       emit(this.source, "combobox:loaderror", {
         query,
         combobox: this,
@@ -2150,7 +2284,7 @@ export class Combobox {
       });
       return false;
     } finally {
-      if (!signal.aborted) this.loading = false;
+      if (!signal.aborted) this.#loading = false;
     }
   }
 
@@ -2180,7 +2314,7 @@ export class Combobox {
   #applyFilter(query) {
     const items = this.#items();
     const visible = computeFilteredItems(this, items, query);
-    this.filteredItems = visible;
+    this.#filteredItems = visible;
 
     // Mirror the proposed :filtered state on the actual source option so the
     // migration path to the platform primitive is explicit.
@@ -2256,7 +2390,7 @@ export class Combobox {
       return;
     }
 
-    if (this.loadError) {
+    if (this.#loadError) {
       this.#renderError();
       return;
     }
@@ -2285,14 +2419,14 @@ export class Combobox {
         item,
         index,
         id: this.id,
-        query: this.query,
+        query: this.#query,
         render: this.options.render,
         combobox: this,
       });
       (currentGroup || this.#listEl()).append(option);
     }
 
-    if (!this.filteredItems.length) {
+    if (!this.#filteredItems.length) {
       if (this.#canCreate(this.#inputEl().value, this.#inputEl())) {
         this.#listEl().append(
           createCreateRow({
@@ -2305,7 +2439,7 @@ export class Combobox {
           }),
         );
       } else {
-        const rendered = this.options.render.noResults?.(this.query, { combobox: this });
+        const rendered = this.options.render.noResults?.(this.#query, { combobox: this });
         this.#listEl().append(createStatusRow({ content: rendered ?? this.options.messages.noResults }));
         this.#statusEl().textContent = this.options.messages.noResults ?? "";
       }
@@ -2317,7 +2451,7 @@ export class Combobox {
     // A loading/error row replaces the option list, so no row may stay active:
     // the previous aria-activedescendant would point at removed DOM.
     this.#setActive(-1);
-    const rendered = this.options.render.loading?.(this.query, { combobox: this });
+    const rendered = this.options.render.loading?.(this.#query, { combobox: this });
     this.#listEl().append(
       createStatusRow({ modifier: "cb-loading", content: rendered ?? this.options.messages.loading }),
     );
@@ -2327,7 +2461,7 @@ export class Combobox {
   #renderError() {
     this.#listEl().replaceChildren();
     this.#setActive(-1);
-    const rendered = this.options.render.error?.(this.query, { error: this.loadError, combobox: this });
+    const rendered = this.options.render.error?.(this.#query, { error: this.#loadError, combobox: this });
     this.#listEl().append(
       createStatusRow({ modifier: "cb-error", content: rendered ?? this.options.messages.loadError }),
     );
@@ -2375,22 +2509,35 @@ export class Combobox {
     // longer selected are dropped; options selected by external DOM mutations
     // and absent from the remembered order are appended in native order. Set
     // membership is object identity, so duplicate values stay distinct.
-    return reconcileSelected(selected, this.selectionOrder);
+    return reconcileSelected(selected, this.#selectionOrder);
   }
 
   /**
    * @param {HTMLOptionElement} option
    */
   #rememberSelection(option) {
-    if (!this.selectionOrder.includes(option)) this.selectionOrder.push(option);
+    if (!this.#selectionOrder.includes(option)) this.#selectionOrder.push(option);
+  }
+
+  /**
+   * Reconcile the remembered order after a catalogue replacement: only
+   * preserved (still selected) nodes keep their remembered position, then any
+   * selected node unknown to the order joins in native catalogue order.
+   * @param {Set<HTMLOptionElement>} preserved
+   */
+  #reconcileSelectionOrder(preserved) {
+    this.#selectionOrder = this.#selectionOrder.filter((option) => preserved.has(option));
+    for (const option of this.#selectSource().selectedOptions) {
+      if (!this.#selectionOrder.includes(option)) this.#selectionOrder.push(option);
+    }
   }
 
   /**
    * @param {HTMLOptionElement} option
    */
   #forgetSelection(option) {
-    const index = this.selectionOrder.indexOf(option);
-    if (index >= 0) this.selectionOrder.splice(index, 1);
+    const index = this.#selectionOrder.indexOf(option);
+    if (index >= 0) this.#selectionOrder.splice(index, 1);
   }
 
   /**
@@ -2509,7 +2656,7 @@ export class Combobox {
     const visible = this.visibleItems;
     if (!visible.length) return;
 
-    let next = this.activeIndex < 0 ? (delta > 0 ? -1 : 0) : this.activeIndex;
+    let next = this.#activeIndex < 0 ? (delta > 0 ? -1 : 0) : this.#activeIndex;
     for (let checked = 0; checked < visible.length; checked++) {
       next = (next + delta + visible.length) % visible.length;
       if (!visible[next].disabled) {
@@ -2556,7 +2703,7 @@ export class Combobox {
   #setActive(index) {
     const visible = this.visibleItems;
     if (index >= visible.length) index = -1;
-    this.activeIndex = index;
+    this.#activeIndex = index;
 
     const previous = this.#listEl().querySelector(".cb-option[data-active]");
     const next = index >= 0 ? this.#listEl().querySelector(`.cb-option[data-index="${index}"]`) : null;
@@ -2607,7 +2754,7 @@ export class Combobox {
   #positionSnapshot(item) {
     const option = item?.option instanceof HTMLOptionElement ? item.option : null;
     const at = option ? this.visibleItems.findIndex((entry) => entry.option === option) : -1;
-    return { option, index: at >= 0 ? at : this.activeIndex, scrollTop: this.#listEl().scrollTop };
+    return { option, index: at >= 0 ? at : this.#activeIndex, scrollTop: this.#listEl().scrollTop };
   }
 
   /**
@@ -2645,8 +2792,8 @@ export class Combobox {
    *   on a visible row): the filter text is kept and the new state is
    *   reflected with refresh() instead of a new search. Never an instance
    *   flag. Programmatic select(), tokens and creation always clear.
-   * @returns {number | false} The commit epoch produced by the selection, or
-   *   false when nothing was committed.
+   * @returns {SelectionCommit | false} The commit result, or false when the
+   *   item was already selected / ineligible.
    */
   #selectItem(item, { materialize = true, keepQuery = false } = {}) {
     if (item.disabled) return false;
@@ -2693,7 +2840,7 @@ export class Combobox {
    * @returns {boolean}
    */
   #alive() {
-    return instances.get(this.source) === this && !this.abortController.signal.aborted;
+    return instances.get(this.source) === this && !this.#abortController.signal.aborted;
   }
 
   /**
@@ -2744,11 +2891,14 @@ export class Combobox {
    * @param {HTMLOptionElement | null} option Exact option to select, or null
    *   to materialize one after the gate (select-backed only)
    * @param {{ keepQuery?: boolean }} [options]
-   * @returns {number | false} The commit epoch produced by this selection, or
-   *   false when the operation was refused/cancelled.
+   * @returns {SelectionCommit}
    */
   #commitItemSelection(option, item, { keepQuery = false } = {}) {
     if (this.isSelect && option) item = { ...item, option, selected: true };
+    // Authority and native preconditions are snapshotted before the gate: the
+    // listener may synchronously select something else, add options up to
+    // maxItems, or mutate the candidate option.
+    const stillCurrent = this.#captureAuthority();
     const before = emit(
       this.source,
       "combobox:beforeselect",
@@ -2758,10 +2908,30 @@ export class Combobox {
       },
       { cancelable: true },
     );
-    if (before.defaultPrevented) return false;
+    if (before.defaultPrevented) {
+      return { committed: false, blockedBy: "vetoed", commitEpoch: this.#commitEpoch };
+    }
     // A synchronous beforeselect handler may have disposed the instance.
-    if (!this.#alive()) return false;
+    if (!this.#alive()) {
+      return { committed: false, blockedBy: "disposed", commitEpoch: this.#commitEpoch };
+    }
+    // Revalidate after the gate: only the intent that is still the newest one,
+    // on a still-eligible option and within maxItems, may mutate the selection.
+    if (!stillCurrent()) {
+      return { committed: false, blockedBy: "superseded", commitEpoch: this.#commitEpoch };
+    }
+    if (
+      this.isSelect &&
+      option &&
+      (option.closest("select") !== this.#selectSource() || isOptionDisabled(option))
+    ) {
+      return { committed: false, blockedBy: "superseded", commitEpoch: this.#commitEpoch };
+    }
+    if (this.#isAtMaxItems()) {
+      return { committed: false, blockedBy: "superseded", commitEpoch: this.#commitEpoch };
+    }
 
+    let commitEpoch = this.#commitEpoch;
     if (this.isSelect) {
       // A transient result becomes native state only after beforeselect has
       // allowed the operation. Cancellation therefore has zero catalogue or
@@ -2769,7 +2939,9 @@ export class Combobox {
       if (!option) {
         // addOption() throws on an empty value without allowEmptyOption;
         // select() stays a boolean API and refuses instead.
-        if (!item.value && !this.options.allowEmptyOption) return false;
+        if (!item.value && !this.options.allowEmptyOption) {
+          return { committed: false, blockedBy: "vetoed", commitEpoch };
+        }
         option = this.addOption(item);
       }
       const selectOption = /** @type {HTMLOptionElement} */ (option);
@@ -2779,7 +2951,7 @@ export class Combobox {
         // gate above still ran, then only native state and value events.
         selectOption.selected = true;
         this.#rememberSelection(selectOption);
-        this.#commit();
+        commitEpoch = this.#commit();
       } else if (this.isMultiple) {
         // A toggleSelected row activation is a state change at constant
         // query: keep the filter text and reflect the new state with
@@ -2789,7 +2961,7 @@ export class Combobox {
         selectOption.selected = true;
         this.#rememberSelection(selectOption);
         if (!keepQuery) this.#inputEl().value = "";
-        this.#commit();
+        commitEpoch = this.#commit();
         if (this.#suppressReopen) {
           if (snapshot) this.#restorePosition(snapshot);
         } else if (this.#closeOnSelect()) this.hide();
@@ -2800,31 +2972,28 @@ export class Combobox {
         // Select the exact option rather than assigning source.value, so a
         // duplicate value keeps its own label and selectedIndex.
         selectOption.selected = true;
-        this.selectionOrder = [selectOption];
+        this.#selectionOrder = [selectOption];
         this.#inputEl().value = item.label;
-        this.#commit();
+        commitEpoch = this.#commit();
         if (this.#closeOnSelect()) this.hide();
       }
     } else {
       this.source.value = item.value;
-      this.#dispatchNativeValueEvents();
+      commitEpoch = this.#dispatchNativeValueEvents();
       this.hide();
       this.refresh();
     }
 
-    // The authority this operation produced, captured before any listener can
-    // start a newer commit. Callers compare against it instead of inferring
-    // "+1" from unrelated epochs.
-    const commitEpoch = this.#commitEpoch;
     // Native input/change handlers run before combobox:select and may dispose
-    // the instance. The native commit already happened, so the operation still
-    // reports success, but a dead engine must not emit or touch its observer.
-    if (!this.#alive()) return commitEpoch;
+    // the instance or start a newer commit. The native commit already happened,
+    // so the operation still reports success with its *own* epoch, but a dead
+    // engine must not emit or touch its observer.
+    if (!this.#alive()) return { committed: true, commitEpoch };
     emit(this.source, "combobox:select", { combobox: this, item });
     // A combobox:select handler may dispose synchronously too.
-    if (!this.#alive()) return commitEpoch;
+    if (!this.#alive()) return { committed: true, commitEpoch };
     this.#markEngineMutation();
-    return commitEpoch;
+    return { committed: true, commitEpoch };
   }
 
   /**
@@ -2880,9 +3049,14 @@ export class Combobox {
         if (!token && !this.#canCreate(term, input)) return null;
         // #selectItem owns the full UI for a fresh selection and reports the
         // authority its commit produced.
-        const commitEpoch = this.#selectItem(existing, { keepQuery: token });
-        if (commitEpoch === false) return null;
-        return { kind: "selected", option: existing.option ?? null, item: existing, commitEpoch };
+        const selection = this.#selectItem(existing, { keepQuery: token });
+        if (selection === false || !selection.committed) return null;
+        return {
+          kind: "selected",
+          option: existing.option ?? null,
+          item: existing,
+          commitEpoch: selection.commitEpoch,
+        };
       }
 
       if (!this.#canCreate(term, input)) return null;
@@ -3016,12 +3190,12 @@ export class Combobox {
     /** @type {import("./helpers.js").ComboboxItem} */
     let created = { value: label, label };
     if (typeof this.options.create === "function") {
-      this.creating = true;
+      this.#creating = true;
       // The fallback has no picker to paint a loading row in.
       if (!fallback) this.#renderLoading();
       try {
         const result = await this.options.create(label, {
-          signal: this.abortController.signal,
+          signal: this.#abortController.signal,
           combobox: this,
           source: this.source,
           input,
@@ -3035,10 +3209,10 @@ export class Combobox {
           emit(this.source, "combobox:createerror", { combobox: this, label, error });
         return null;
       } finally {
-        this.creating = false;
+        this.#creating = false;
         // A refusal, rejection or later selection veto must not leave the
         // loading row behind. Repaint without opening or refocusing anything.
-        if (!fallback && this.#alive()) this.#applyFilter(this.query);
+        if (!fallback && this.#alive()) this.#applyFilter(this.#query);
       }
     }
     // Revalidate after the awaits: a concurrent batch may have filled
@@ -3053,9 +3227,9 @@ export class Combobox {
       if (isOptionDisabled(option)) return null;
       let commitEpoch = this.#commitEpoch;
       if (!option.selected) {
-        const committed = this.#commitItemSelection(option, appeared, { keepQuery: token });
-        if (committed === false) return null;
-        commitEpoch = committed;
+        const selection = this.#commitItemSelection(option, appeared, { keepQuery: token });
+        if (!selection.committed) return null;
+        commitEpoch = selection.commitEpoch;
       }
       return { item: { ...appeared, option, selected: true }, commitEpoch };
     }
@@ -3077,9 +3251,11 @@ export class Combobox {
       return null;
     }
     if (!option) return null;
-    const commitEpoch = this.#commitItemSelection(option, created, { keepQuery: token });
-    if (commitEpoch === false) {
-      option.remove();
+    const selection = this.#commitItemSelection(option, created, { keepQuery: token });
+    if (!selection.committed) {
+      // A veto must leave no trace. A superseded intent must not remove a node
+      // the newer authority selected meanwhile.
+      if (selection.blockedBy !== "superseded" || !option.selected) option.remove();
       return null;
     }
     // A native change handler may have disposed the instance. The native
@@ -3091,7 +3267,7 @@ export class Combobox {
       selected: true,
     });
     emit(this.source, "combobox:create", { combobox: this, item });
-    return { item, commitEpoch };
+    return { item, commitEpoch: selection.commitEpoch };
   }
 
   /**
@@ -3114,7 +3290,7 @@ export class Combobox {
         combobox: this,
         source: this.source,
         input,
-        signal: this.abortController.signal,
+        signal: this.#abortController.signal,
       });
       return { ok: result !== false, refused: result === false };
     } catch (error) {
@@ -3305,23 +3481,36 @@ export class Combobox {
     });
   }
 
+  /**
+   * Bump the commit authority and dispatch the native value events. The
+   * returned epoch is the one *this* call produced: a listener may start a
+   * newer commit synchronously, and the caller must not claim it.
+   * @returns {number}
+   */
   #dispatchNativeValueEvents() {
-    this.#commitEpoch++;
+    const commitEpoch = ++this.#commitEpoch;
     // The events must stay trustworthy for native form listeners, so suppress
-    // only our own reentrant handling of them (see #suppressInputEvent).
+    // only our own reentrant handling of them (see #suppressInputEvent). A
+    // nested dispatch restores the previous flag instead of clearing it, so the
+    // outer synthetic event stays suppressed for its whole span.
+    const previousSuppress = this.#suppressInputEvent;
     this.#suppressInputEvent = true;
     try {
       this.source.dispatchEvent(new Event("input", { bubbles: true }));
       this.source.dispatchEvent(new Event("change", { bubbles: true }));
     } finally {
-      this.#suppressInputEvent = false;
+      this.#suppressInputEvent = previousSuppress;
     }
+    return commitEpoch;
   }
 
+  /**
+   * @returns {number} The commit epoch produced by this native mutation.
+   */
   #commit() {
     this.source.removeAttribute("aria-invalid");
     this.#inputEl()?.removeAttribute("aria-invalid");
-    this.#dispatchNativeValueEvents();
+    return this.#dispatchNativeValueEvents();
   }
 
   /* ---------------------------------------------------------------------- */
@@ -3366,7 +3555,8 @@ export class Combobox {
       // An exact <option> passed to select() keeps its identity, so a
       // duplicate value is never resolved back to the first occurrence.
       if (itemOrValue instanceof HTMLOptionElement) item.option = itemOrValue;
-      return this.#selectItem(item, { materialize: true }) !== false;
+      const selection = this.#selectItem(item, { materialize: true });
+      return selection !== false && selection.committed;
     }
 
     // A bare string means "select an existing catalogue value": no implicit
@@ -3378,7 +3568,8 @@ export class Combobox {
       this.#sourceItems().find((candidate) => candidate.value === value);
     const found = foundRaw ? /** @type {import("./helpers.js").ComboboxItem} */ (foundRaw) : null;
     if (!found) return false;
-    return this.#selectItem({ value: found.value, label: found.label }, { materialize: false }) !== false;
+    const selection = this.#selectItem({ value: found.value, label: found.label }, { materialize: false });
+    return selection !== false && selection.committed;
   }
 
   /**
@@ -3464,7 +3655,7 @@ export class Combobox {
     const selected = clearable();
     if (!selected.length) return false;
     for (const option of selected) option.selected = false;
-    this.selectionOrder = this.selectionOrder.filter((option) => option.selected);
+    this.#selectionOrder = this.#selectionOrder.filter((option) => option.selected);
     this.#commit();
     if (!this.#alive()) return true;
     emit(this.source, "combobox:clear", { combobox: this });
@@ -3505,16 +3696,16 @@ export class Combobox {
     )
       return false;
     // Work on the reconciled model, exactly what getSelectedValues() reports.
-    this.selectionOrder = this.#selectedOptionsInOrder();
+    this.#selectionOrder = this.#selectedOptionsInOrder();
     // An exact option moves that identity (duplicate values stay distinct); a
     // bare value moves the first selected occurrence in the ordered model.
     const option =
       itemOrValue instanceof HTMLOptionElement
         ? itemOrValue
-        : this.selectionOrder.find((entry) => entry.value === String(itemOrValue));
+        : this.#selectionOrder.find((entry) => entry.value === String(itemOrValue));
     if (!option?.selected || option.closest("select") !== this.#selectSource()) return false;
 
-    const moved = moveValueInOrder(this.selectionOrder, option, index);
+    const moved = moveValueInOrder(this.#selectionOrder, option, index);
     if (!moved) return false;
     const { order: nextOrder, from, to } = moved;
 
@@ -3528,9 +3719,9 @@ export class Combobox {
     // started a reset.
     if (before.defaultPrevented || !this.#alive() || this.#resetPending) return false;
     const valueChanged = nextOrder.some(
-      (entry, position) => entry.value !== this.selectionOrder[position]?.value,
+      (entry, position) => entry.value !== this.#selectionOrder[position]?.value,
     );
-    this.selectionOrder = nextOrder;
+    this.#selectionOrder = nextOrder;
     this.#renderChips();
     if (valueChanged) this.#dispatchNativeValueEvents();
     // A native change handler may dispose the instance; the reordered order is
@@ -3547,10 +3738,10 @@ export class Combobox {
   }
 
   async loadMore() {
-    if (!this.#alive() || !this.nextCursor || typeof this.options.load !== "function") return false;
-    const cursor = this.nextCursor;
+    if (!this.#alive() || !this.#nextCursor || typeof this.options.load !== "function") return false;
+    const cursor = this.#nextCursor;
     const searchEpoch = this.#searchEpoch;
-    const pending = this.#load(this.query, { cursor, append: true, debounce: false });
+    const pending = this.#load(this.#query, { cursor, append: true, debounce: false });
     const controller = this.#loadController;
     const loaded = await pending;
     if (
@@ -3561,7 +3752,7 @@ export class Combobox {
       controller?.signal.aborted
     )
       return false;
-    this.#applyFilter(this.query);
+    this.#applyFilter(this.#query);
     return loaded;
   }
 
@@ -3576,10 +3767,10 @@ export class Combobox {
       this.#copyAccessibleName(this.#inputEl());
       mirrorDisabled(this.#inputEl(), this.source.matches(":disabled"));
       this.#inputEl().readOnly = this.source.hasAttribute("readonly");
-      const remembered = new Set(this.selectionOrder);
+      const remembered = new Set(this.#selectionOrder);
       for (const option of this.#selectSource().selectedOptions) {
         if (!remembered.has(option)) {
-          this.selectionOrder.push(option);
+          this.#selectionOrder.push(option);
           remembered.add(option);
         }
       }
@@ -3591,8 +3782,8 @@ export class Combobox {
 
     // The applied filter and `query` never diverge (a single select always
     // reflects the full catalogue once its value changed).
-    this.query = this.isSelect && !this.isMultiple ? "" : this.#inputEl().value;
-    this.#applyFilter(this.query);
+    this.#query = this.isSelect && !this.isMultiple ? "" : this.#inputEl().value;
+    this.#applyFilter(this.#query);
     return this;
   }
 
@@ -3640,10 +3831,10 @@ export class Combobox {
   }
 
   dispose() {
-    if (this.abortController.signal.aborted) return;
+    if (this.#abortController.signal.aborted) return;
     if (instances.get(this.source) === this) instances.delete(this.source);
     this.#loadController?.abort();
-    this.abortController.abort();
+    this.#abortController.abort();
     this.#sourceObserver?.disconnect();
     this.#sourceObserver = null;
     if (this.#sourceSyncTimer) {

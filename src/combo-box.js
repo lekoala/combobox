@@ -270,12 +270,13 @@ export class ComboBoxElement extends HTMLElement {
     if (!(source instanceof HTMLSelectElement)) return;
     if (!combobox.isMultiple || combobox.options.selectionOrder !== "selected") return;
     const selected = new Set(source.selectedOptions);
-    combobox.selectionOrder = durable.selectionOrder.filter(
+    const order = durable.selectionOrder.filter(
       (option) => selected.has(option) && option.closest("select") === source,
     );
     for (const option of source.selectedOptions) {
-      if (!combobox.selectionOrder.includes(option)) combobox.selectionOrder.push(option);
+      if (!order.includes(option)) order.push(option);
     }
+    combobox.setSelectionOrder(order);
     combobox.refresh();
   }
 

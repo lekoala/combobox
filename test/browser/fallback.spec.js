@@ -709,3 +709,32 @@ test.describe("Fallback Add control state", () => {
     expect(state).toEqual([null, null]);
   });
 });
+
+test("a reentrant native commit during fallback creation keeps the Add text", async ({ page }) => {
+  await setup(page, "/test/fixtures/features.html");
+  const state = await page.evaluate(async () => {
+    const select = document.getElementById("tags");
+    const combo = new Combobox(select, { mode: "fallback", create: true });
+    const input = combo.fallbackControl.querySelector("input");
+    const button = combo.fallbackControl.querySelector("button");
+    let reentered = false;
+    select.addEventListener("input", () => {
+      if (reentered) return;
+      reentered = true;
+      // Commit B starts synchronously from creation A's native input event.
+      combo.select("2");
+    });
+    input.value = "New";
+    button.click();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    return {
+      input: input.value,
+      values: [...select.selectedOptions].map((option) => option.value),
+    };
+  });
+  // A's cleanup compares against its own commit epoch, not B's: the newer
+  // authority owns the selection and A must not clear the typed text.
+  expect(state.input).toBe("New");
+  expect(state.values).toContain("New");
+  expect(state.values).toContain("2");
+});

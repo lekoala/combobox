@@ -610,7 +610,7 @@ test.describe("Direct reconstruction", () => {
         current: Combobox.getInstance(source) === second,
         controls: document.querySelectorAll(".cb-control").length,
         popovers: document.querySelectorAll(".cb-popover").length,
-        firstDisposed: first.abortController.signal.aborted,
+        firstDisposed: first.disposed,
       };
       second.dispose();
       result.ariaHidden = source.getAttribute("aria-hidden");

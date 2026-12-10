@@ -19,6 +19,11 @@ export type LoadResult = {
     items: import("./helpers.js").ComboboxItem[];
     cursor: string | null;
 } | import("./helpers.js").ComboboxItem[];
+export type SelectionCommit = {
+    committed: boolean;
+    commitEpoch: number;
+    blockedBy?: "vetoed" | "superseded" | "disposed";
+};
 export type CreationOutcome = {
     option: HTMLOptionElement | null;
     item: import("./helpers.js").ComboboxItem;
@@ -358,24 +363,8 @@ export declare class Combobox {
     source: ComboboxSource;
     isSelect: boolean;
     isMultiple: boolean;
-    abortController: AbortController;
-    activeIndex: number;
-    /** @type {import("./helpers.js").ComboboxItem[]} */
-    filteredItems: import("./helpers.js").ComboboxItem[];
-    /** @type {import("./helpers.js").ComboboxItem[] | null} */
-    results: import("./helpers.js").ComboboxItem[] | null;
-    /** @type {HTMLOptionElement[]} */
-    selectionOrder: HTMLOptionElement[];
-    /** @type {string | null} */
-    nextCursor: string | null;
-    loading: boolean;
-    creating: boolean;
-    /** @type {*} */
-    loadError: any;
-    query: string;
     id: number;
     mode: string;
-    composing: boolean;
     /** @type {ResolvedOptions} */
     options: ResolvedOptions;
     /** @type {HTMLElement | null} */
@@ -465,6 +454,76 @@ export declare class Combobox {
      * @returns {boolean}
      */
     get busy(): boolean;
+    /**
+     * The rendered active row index, or -1 when none is active.
+     * @public
+     * @returns {number}
+     */
+    get activeIndex(): number;
+    /**
+     * The current result store after the match/filter/score/sort pipeline. The
+     * array is a read-only view: mutate it through the public API.
+     * @public
+     * @returns {import("./helpers.js").ComboboxItem[]}
+     */
+    get filteredItems(): import("./helpers.js").ComboboxItem[];
+    /**
+     * Transient remote/custom results, or `null` when the source catalogue is
+     * authoritative. Read-only view.
+     * @public
+     * @returns {import("./helpers.js").ComboboxItem[] | null}
+     */
+    get results(): import("./helpers.js").ComboboxItem[] | null;
+    /**
+     * The remembered selection order (option identities, never values).
+     * Read-only view; use `move()` to reorder.
+     * @public
+     * @returns {HTMLOptionElement[]}
+     */
+    get selectionOrder(): HTMLOptionElement[];
+    /**
+     * The cursor returned by the last paged remote load, or null.
+     * @public
+     * @returns {string | null}
+     */
+    get nextCursor(): string | null;
+    /**
+     * True while a remote `load()` is in flight.
+     * @public
+     * @returns {boolean}
+     */
+    get loading(): boolean;
+    /**
+     * True while an async `create()` callback is in flight.
+     * @public
+     * @returns {boolean}
+     */
+    get creating(): boolean;
+    /**
+     * The last remote load error, or null once the error row is cleared.
+     * @public
+     * @returns {*}
+     */
+    get loadError(): any;
+    /**
+     * The search applied to the result store (distinct from the visible input
+     * text). Read-only; use `search()`/`setQuery()`.
+     * @public
+     * @returns {string}
+     */
+    get query(): string;
+    /**
+     * Whether an IME composition owns the interaction input.
+     * @public
+     * @returns {boolean}
+     */
+    get composing(): boolean;
+    /**
+     * True once `dispose()` ran (or a replacement construction took over).
+     * @public
+     * @returns {boolean}
+     */
+    get disposed(): boolean;
     /**
      * The top-layer picker root (enhanced mode only).
      * @public

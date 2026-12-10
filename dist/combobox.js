@@ -913,28 +913,51 @@
         group.replaceChildren();
       select.replaceChildren();
       const catalog = [...preservedItems, ...normalized];
+      const groups = new Map;
+      const groupForCatalogue = (label, groupNode) => {
+        if (groupNode) {
+          if (groupNode.parentNode !== select)
+            select.append(groupNode);
+          if (!groups.has(label))
+            groups.set(label, groupNode);
+          return groupNode;
+        }
+        let group = groups.get(label);
+        if (!group) {
+          group = document.createElement("optgroup");
+          group.label = label;
+          if (groupDisabled.get(label))
+            group.disabled = true;
+          select.append(group);
+          groups.set(label, group);
+        }
+        return group;
+      };
       if (emptyOption && !isMultiple && !preservedSet.has(emptyOption))
         select.append(emptyOption);
       for (const item of catalog) {
+        const groupLabel = item.group || "";
         if (item.option instanceof HTMLOptionElement) {
-          appendGrouped(select, item.option, item.group || "", item.groupNode ?? null);
+          const groupNode = item.groupNode ?? null;
+          if (groupLabel)
+            groupForCatalogue(groupLabel, groupNode).append(item.option);
+          else
+            select.append(item.option);
           continue;
         }
         if (!item.value && !options.allowEmptyOption)
           continue;
         const option = new Option(item.label, item.value, Boolean(item.selected), Boolean(item.selected));
         applyItemToOption(option, item);
-        appendGrouped(select, option, item.group || "", null, groupDisabled.get(item.group || "") ?? false);
+        if (groupLabel)
+          groupForCatalogue(groupLabel, null).append(option);
+        else
+          select.append(option);
       }
-      combobox.selectionOrder = combobox.selectionOrder.filter((option) => preservedSet.has(option));
-      for (const option of select.selectedOptions) {
-        if (!combobox.selectionOrder.includes(option))
-          combobox.selectionOrder.push(option);
-      }
-      return;
+      return preservedSet;
     }
     if (!datalist)
-      return;
+      return null;
     datalist.replaceChildren();
     for (const item of normalized) {
       const option = document.createElement("option");
@@ -945,6 +968,7 @@
         Object.assign(option.dataset, item.data);
       datalist.append(option);
     }
+    return null;
   }
   function appendCatalogOption(combobox, item, { selected = false } = {}) {
     const source = selectSourceOf(combobox);
@@ -1095,6 +1119,17 @@
     #sourceSyncNeedsCatalogue = false;
     #chipOptions = new WeakMap;
     #picker = null;
+    #abortController = new AbortController;
+    #activeIndex = -1;
+    #filteredItems = [];
+    #results = null;
+    #selectionOrder = [];
+    #nextCursor = null;
+    #loading = false;
+    #creating = false;
+    #loadError = null;
+    #query = "";
+    #composing = false;
     static getDefaultMessages() {
       return getDefaultMessages();
     }
@@ -1148,19 +1183,9 @@
       this.source = element;
       this.isSelect = element instanceof HTMLSelectElement;
       this.isMultiple = this.isSelect && element.multiple;
-      this.abortController = new AbortController;
-      this.activeIndex = -1;
-      this.filteredItems = [];
-      this.results = null;
-      this.selectionOrder = this.isSelect ? Array.from(this.#selectSource().selectedOptions) : [];
-      this.nextCursor = null;
-      this.loading = false;
-      this.creating = false;
-      this.loadError = null;
-      this.query = "";
+      this.#selectionOrder = this.isSelect ? Array.from(this.#selectSource().selectedOptions) : [];
       this.id = ++uid;
       this.mode = options.mode === "fallback" || !Combobox.supported ? "fallback" : "enhanced";
-      this.composing = false;
       this.options = {
         ...DEFAULTS,
         chipClass: defaultChipClass,
@@ -1278,15 +1303,15 @@
       input.addEventListener("input", () => {
         this.#editEpoch++;
       }, {
-        signal: this.abortController.signal
+        signal: this.#abortController.signal
       });
-      button.addEventListener("click", add, { signal: this.abortController.signal });
+      button.addEventListener("click", add, { signal: this.#abortController.signal });
       input.addEventListener("keydown", (event) => {
         if (event.key === "Enter") {
           event.preventDefault();
           add();
         }
-      }, { signal: this.abortController.signal });
+      }, { signal: this.#abortController.signal });
       control.append(input, button);
       this.source.after(control);
       this.fallbackControl = control;
@@ -1438,23 +1463,23 @@
         label.addEventListener("click", (event) => {
           event.preventDefault();
           this.#inputEl().focus();
-        }, { signal: this.abortController.signal });
+        }, { signal: this.#abortController.signal });
       }
     }
     #sourceItems() {
       return readSourceItems(this);
     }
     #items() {
-      if (!this.results)
+      if (!this.#results)
         return this.#sourceItems();
       if (!this.isSelect)
-        return this.results;
+        return this.#results;
       const byValue = new Map;
       for (const option of this.#selectSource().options) {
         if (!byValue.has(option.value))
           byValue.set(option.value, option);
       }
-      return this.results.map((item) => {
+      return this.#results.map((item) => {
         const option = item.option || byValue.get(item.value) || null;
         return { ...item, selected: option?.selected ?? false, option };
       });
@@ -1466,7 +1491,43 @@
       return visibleItemsFor(this);
     }
     get busy() {
-      return this.loading || this.creating;
+      return this.#loading || this.#creating;
+    }
+    get activeIndex() {
+      return this.#activeIndex;
+    }
+    get filteredItems() {
+      return this.#filteredItems;
+    }
+    get results() {
+      return this.#results;
+    }
+    get selectionOrder() {
+      return this.#selectionOrder;
+    }
+    get nextCursor() {
+      return this.#nextCursor;
+    }
+    get loading() {
+      return this.#loading;
+    }
+    get creating() {
+      return this.#creating;
+    }
+    get loadError() {
+      return this.#loadError;
+    }
+    get query() {
+      return this.#query;
+    }
+    get composing() {
+      return this.#composing;
+    }
+    get disposed() {
+      return this.#abortController.signal.aborted;
+    }
+    setSelectionOrder(order) {
+      this.#selectionOrder = order;
     }
     get popover() {
       return this.#picker?.popover ?? null;
@@ -1478,16 +1539,16 @@
       return this.#picker?.status ?? null;
     }
     setResults(items) {
-      this.results = Array.from(items || [], (item) => toItem(item, this.#fields())).filter((item) => item !== null);
+      this.#results = Array.from(items || [], (item) => toItem(item, this.#fields())).filter((item) => item !== null);
       return this;
     }
     clearResults() {
       this.#searchEpoch++;
       this.#loadController?.abort();
-      this.loading = false;
-      this.nextCursor = null;
-      this.results = null;
-      this.loadError = null;
+      this.#loading = false;
+      this.#nextCursor = null;
+      this.#results = null;
+      this.#loadError = null;
       return this;
     }
     #findOption(value) {
@@ -1501,7 +1562,9 @@
     }
     setOptions(items, { preserveSelected = this.isSelect } = {}) {
       const normalized = Array.from(items || [], (item) => toItem(item, this.#fields())).filter((item) => item !== null);
-      replaceCatalogue(this, normalized, { preserveSelected });
+      const preserved = replaceCatalogue(this, normalized, { preserveSelected });
+      if (preserved)
+        this.#reconcileSelectionOrder(preserved);
       this.clearResults();
       if (this.mode === "enhanced")
         this.refresh();
@@ -1583,7 +1646,7 @@
       return this.anchor || this.control || this.#inputEl();
     }
     #bind() {
-      const signal = this.abortController.signal;
+      const signal = this.#abortController.signal;
       const input = this.#inputEl();
       for (const type of ["focus", "input", "compositionstart", "compositionend", "keydown", "blur"]) {
         input.addEventListener(type, this, { signal });
@@ -1697,10 +1760,10 @@
           if (event.defaultPrevented)
             return;
           if (this.isSelect) {
-            this.selectionOrder = Array.from(this.#selectSource().selectedOptions);
+            this.#selectionOrder = Array.from(this.#selectSource().selectedOptions);
             this.#inputEl().value = "";
           }
-          this.query = this.isSelect ? "" : this.source.value;
+          this.#query = this.isSelect ? "" : this.source.value;
           this.refresh();
           this.#resetPending = false;
         });
@@ -1742,10 +1805,10 @@
           return;
         }
         case "compositionstart":
-          this.composing = true;
+          this.#composing = true;
           return;
         case "compositionend":
-          this.composing = false;
+          this.#composing = false;
           return;
         case "keydown":
           return this.#onInputKeyDown(event);
@@ -1801,7 +1864,7 @@
       return true;
     }
     #activateCurrent() {
-      const active = this.visibleItems[this.activeIndex];
+      const active = this.visibleItems[this.#activeIndex];
       if (active) {
         this.#activateItem(active);
         return true;
@@ -1856,7 +1919,7 @@
         if (stillInside)
           return;
         if (this.isOpen() || this.options.createOnBlur) {
-          if (this.isSelect && this.isMultiple && this.options.createOnBlur && !this.composing && !this.#isLocked()) {
+          if (this.isSelect && this.isMultiple && this.options.createOnBlur && !this.#composing && !this.#isLocked()) {
             const value = this.#inputEl().value;
             const edit = this.#editEpoch;
             this.#suppressReopen = true;
@@ -1887,7 +1950,7 @@
       });
     }
     #onInputKeyDown(event) {
-      if (event.isComposing || this.composing)
+      if (event.isComposing || this.#composing)
         return;
       if (this.#isLocked()) {
         if ((event.key === "Escape" || event.key === "Tab") && this.isOpen()) {
@@ -1918,7 +1981,7 @@
         if (!this.isOpen())
           this.search(this.#inputEl().value, { show: true, reason: "keyboard" });
         const down = event.key === "PageDown";
-        const base = this.activeIndex < 0 ? down ? -1 : 0 : this.activeIndex;
+        const base = this.#activeIndex < 0 ? down ? -1 : 0 : this.#activeIndex;
         const distance = base + (down ? this.#pageSize() : -this.#pageSize());
         this.#setActive(this.#nearestSelectable(distance, down ? 1 : -1));
         return;
@@ -1968,13 +2031,13 @@
       if (this.mode !== "enhanced" || !this.#alive())
         return;
       const searchEpoch = ++this.#searchEpoch;
-      this.query = String(query ?? "");
+      this.#query = String(query ?? "");
       const closeEpoch = this.#closeEpoch;
       const canShow = () => show && closeEpoch === this.#closeEpoch && !this.#resetPending;
       this.#loadController?.abort();
-      this.loading = false;
+      this.#loading = false;
       const before = emit(this.#inputEl(), "beforefilter", {
-        query: this.query,
+        query: this.#query,
         combobox: this,
         source: this.source,
         reason
@@ -1983,19 +2046,19 @@
         return;
       if (searchEpoch !== this.#searchEpoch)
         return;
-      if (this.#shouldLoad(this.query)) {
-        await this.#load(this.query, { debounce: reason === "input", show: canShow });
+      if (this.#shouldLoad(this.#query)) {
+        await this.#load(this.#query, { debounce: reason === "input", show: canShow });
         if (!this.#alive() || searchEpoch !== this.#searchEpoch || this.#resetPending)
           return;
       } else {
         if (typeof this.options.load === "function")
           this.clearResults();
       }
-      this.#applyFilter(this.query);
+      this.#applyFilter(this.#query);
       emit(this.#inputEl(), "filter", {
-        query: this.query,
+        query: this.#query,
         combobox: this,
-        items: this.filteredItems,
+        items: this.#filteredItems,
         source: this.source
       });
       if (canShow())
@@ -2004,7 +2067,7 @@
     setQuery(value, { show = true, reason = "api" } = {}) {
       const query = String(value ?? "");
       if (this.mode === "fallback") {
-        this.query = query;
+        this.#query = query;
         if (!this.isSelect)
           this.source.value = query;
         return Promise.resolve();
@@ -2018,12 +2081,12 @@
     applyFilter(query = "", { show = false } = {}) {
       if (this.mode !== "enhanced" || !this.#alive())
         return this;
-      this.query = String(query ?? "");
-      this.#applyFilter(this.query);
+      this.#query = String(query ?? "");
+      this.#applyFilter(this.#query);
       emit(this.#inputEl(), "filter", {
-        query: this.query,
+        query: this.#query,
         combobox: this,
-        items: this.filteredItems,
+        items: this.#filteredItems,
         source: this.source,
         manual: true
       });
@@ -2038,12 +2101,12 @@
       if (!this.#alive())
         return false;
       if (!append)
-        this.nextCursor = null;
+        this.#nextCursor = null;
       this.#loadController?.abort();
       this.#loadController = new AbortController;
       const signal = this.#loadController.signal;
-      this.loading = false;
-      this.loadError = null;
+      this.#loading = false;
+      this.#loadError = null;
       if (debounce && Number(this.options.debounce) > 0) {
         try {
           await wait(Number(this.options.debounce), signal);
@@ -2059,7 +2122,7 @@
       }, { cancelable: true });
       if (before.defaultPrevented || signal.aborted || !this.#alive() || this.#resetPending)
         return false;
-      this.loading = true;
+      this.#loading = true;
       this.#renderLoading();
       if (show())
         this.show();
@@ -2075,10 +2138,10 @@
           return false;
         const items = Array.isArray(result) ? result : result?.items;
         if (items) {
-          const merged = append && this.results ? [...this.results, ...items] : items;
+          const merged = append && this.#results ? [...this.#results, ...items] : items;
           this.setResults(merged);
         }
-        this.nextCursor = Array.isArray(result) ? null : result?.cursor ?? null;
+        this.#nextCursor = Array.isArray(result) ? null : result?.cursor ?? null;
         emit(this.source, "combobox:load", {
           query,
           combobox: this,
@@ -2089,7 +2152,7 @@
         const caught = error;
         if (signal.aborted || !this.#alive() || this.#resetPending || caught?.name === "AbortError")
           return false;
-        this.loadError = caught;
+        this.#loadError = caught;
         emit(this.source, "combobox:loaderror", {
           query,
           combobox: this,
@@ -2098,7 +2161,7 @@
         return false;
       } finally {
         if (!signal.aborted)
-          this.loading = false;
+          this.#loading = false;
       }
     }
     #writeFilteredMarker(option, filtered) {
@@ -2113,7 +2176,7 @@
     #applyFilter(query) {
       const items = this.#items();
       const visible = computeFilteredItems(this, items, query);
-      this.filteredItems = visible;
+      this.#filteredItems = visible;
       const visibleOptions = new Set(visible.map((item) => item.option));
       for (const item of items) {
         if (!item.option)
@@ -2153,7 +2216,7 @@
         this.#renderLoading();
         return;
       }
-      if (this.loadError) {
+      if (this.#loadError) {
         this.#renderError();
         return;
       }
@@ -2180,13 +2243,13 @@
           item,
           index,
           id: this.id,
-          query: this.query,
+          query: this.#query,
           render: this.options.render,
           combobox: this
         });
         (currentGroup || this.#listEl()).append(option);
       }
-      if (!this.filteredItems.length) {
+      if (!this.#filteredItems.length) {
         if (this.#canCreate(this.#inputEl().value, this.#inputEl())) {
           this.#listEl().append(createCreateRow({
             query: this.#inputEl().value.trim(),
@@ -2197,7 +2260,7 @@
             input: this.#inputEl()
           }));
         } else {
-          const rendered = this.options.render.noResults?.(this.query, { combobox: this });
+          const rendered = this.options.render.noResults?.(this.#query, { combobox: this });
           this.#listEl().append(createStatusRow({ content: rendered ?? this.options.messages.noResults }));
           this.#statusEl().textContent = this.options.messages.noResults ?? "";
         }
@@ -2206,14 +2269,14 @@
     #renderLoading() {
       this.#listEl().replaceChildren();
       this.#setActive(-1);
-      const rendered = this.options.render.loading?.(this.query, { combobox: this });
+      const rendered = this.options.render.loading?.(this.#query, { combobox: this });
       this.#listEl().append(createStatusRow({ modifier: "cb-loading", content: rendered ?? this.options.messages.loading }));
       this.#statusEl().textContent = this.options.messages.loading ?? "";
     }
     #renderError() {
       this.#listEl().replaceChildren();
       this.#setActive(-1);
-      const rendered = this.options.render.error?.(this.query, { error: this.loadError, combobox: this });
+      const rendered = this.options.render.error?.(this.#query, { error: this.#loadError, combobox: this });
       this.#listEl().append(createStatusRow({ modifier: "cb-error", content: rendered ?? this.options.messages.loadError }));
       this.#statusEl().textContent = this.options.messages.loadError ?? "";
     }
@@ -2247,16 +2310,23 @@
       const selected = Array.from(this.#selectSource().selectedOptions);
       if (this.options.selectionOrder !== "selected" || this.mode !== "enhanced")
         return selected;
-      return reconcileSelected(selected, this.selectionOrder);
+      return reconcileSelected(selected, this.#selectionOrder);
     }
     #rememberSelection(option) {
-      if (!this.selectionOrder.includes(option))
-        this.selectionOrder.push(option);
+      if (!this.#selectionOrder.includes(option))
+        this.#selectionOrder.push(option);
+    }
+    #reconcileSelectionOrder(preserved) {
+      this.#selectionOrder = this.#selectionOrder.filter((option) => preserved.has(option));
+      for (const option of this.#selectSource().selectedOptions) {
+        if (!this.#selectionOrder.includes(option))
+          this.#selectionOrder.push(option);
+      }
     }
     #forgetSelection(option) {
-      const index = this.selectionOrder.indexOf(option);
+      const index = this.#selectionOrder.indexOf(option);
       if (index >= 0)
-        this.selectionOrder.splice(index, 1);
+        this.#selectionOrder.splice(index, 1);
     }
     #onChipKeyDown(event, item) {
       const chips = Array.from(this.#chipsEl()?.querySelectorAll(".cb-chip") || []);
@@ -2321,7 +2391,7 @@
       const visible = this.visibleItems;
       if (!visible.length)
         return;
-      let next = this.activeIndex < 0 ? delta > 0 ? -1 : 0 : this.activeIndex;
+      let next = this.#activeIndex < 0 ? delta > 0 ? -1 : 0 : this.#activeIndex;
       for (let checked = 0;checked < visible.length; checked++) {
         next = (next + delta + visible.length) % visible.length;
         if (!visible[next].disabled) {
@@ -2363,7 +2433,7 @@
       const visible = this.visibleItems;
       if (index >= visible.length)
         index = -1;
-      this.activeIndex = index;
+      this.#activeIndex = index;
       const previous = this.#listEl().querySelector(".cb-option[data-active]");
       const next = index >= 0 ? this.#listEl().querySelector(`.cb-option[data-index="${index}"]`) : null;
       if (previous !== next) {
@@ -2396,7 +2466,7 @@
     #positionSnapshot(item) {
       const option = item?.option instanceof HTMLOptionElement ? item.option : null;
       const at = option ? this.visibleItems.findIndex((entry) => entry.option === option) : -1;
-      return { option, index: at >= 0 ? at : this.activeIndex, scrollTop: this.#listEl().scrollTop };
+      return { option, index: at >= 0 ? at : this.#activeIndex, scrollTop: this.#listEl().scrollTop };
     }
     #toggleSelected(item) {
       if (!this.isMultiple || !this.options.toggleSelected)
@@ -2445,7 +2515,7 @@
       return this.#commitItemSelection(option, item, { keepQuery });
     }
     #alive() {
-      return instances.get(this.source) === this && !this.abortController.signal.aborted;
+      return instances.get(this.source) === this && !this.#abortController.signal.aborted;
     }
     #isReadonly() {
       if (!this.isSelect)
@@ -2462,18 +2532,32 @@
     #commitItemSelection(option, item, { keepQuery = false } = {}) {
       if (this.isSelect && option)
         item = { ...item, option, selected: true };
+      const stillCurrent = this.#captureAuthority();
       const before = emit(this.source, "combobox:beforeselect", {
         combobox: this,
         item
       }, { cancelable: true });
-      if (before.defaultPrevented)
-        return false;
-      if (!this.#alive())
-        return false;
+      if (before.defaultPrevented) {
+        return { committed: false, blockedBy: "vetoed", commitEpoch: this.#commitEpoch };
+      }
+      if (!this.#alive()) {
+        return { committed: false, blockedBy: "disposed", commitEpoch: this.#commitEpoch };
+      }
+      if (!stillCurrent()) {
+        return { committed: false, blockedBy: "superseded", commitEpoch: this.#commitEpoch };
+      }
+      if (this.isSelect && option && (option.closest("select") !== this.#selectSource() || isOptionDisabled(option))) {
+        return { committed: false, blockedBy: "superseded", commitEpoch: this.#commitEpoch };
+      }
+      if (this.#isAtMaxItems()) {
+        return { committed: false, blockedBy: "superseded", commitEpoch: this.#commitEpoch };
+      }
+      let commitEpoch = this.#commitEpoch;
       if (this.isSelect) {
         if (!option) {
-          if (!item.value && !this.options.allowEmptyOption)
-            return false;
+          if (!item.value && !this.options.allowEmptyOption) {
+            return { committed: false, blockedBy: "vetoed", commitEpoch };
+          }
           option = this.addOption(item);
         }
         const selectOption = option;
@@ -2481,14 +2565,14 @@
         if (this.mode === "fallback") {
           selectOption.selected = true;
           this.#rememberSelection(selectOption);
-          this.#commit();
+          commitEpoch = this.#commit();
         } else if (this.isMultiple) {
           const snapshot = keepQuery ? this.#positionSnapshot(item) : null;
           selectOption.selected = true;
           this.#rememberSelection(selectOption);
           if (!keepQuery)
             this.#inputEl().value = "";
-          this.#commit();
+          commitEpoch = this.#commit();
           if (this.#suppressReopen) {
             if (snapshot)
               this.#restorePosition(snapshot);
@@ -2500,26 +2584,25 @@
             this.search("", { show: true, reason: "select" });
         } else {
           selectOption.selected = true;
-          this.selectionOrder = [selectOption];
+          this.#selectionOrder = [selectOption];
           this.#inputEl().value = item.label;
-          this.#commit();
+          commitEpoch = this.#commit();
           if (this.#closeOnSelect())
             this.hide();
         }
       } else {
         this.source.value = item.value;
-        this.#dispatchNativeValueEvents();
+        commitEpoch = this.#dispatchNativeValueEvents();
         this.hide();
         this.refresh();
       }
-      const commitEpoch = this.#commitEpoch;
       if (!this.#alive())
-        return commitEpoch;
+        return { committed: true, commitEpoch };
       emit(this.source, "combobox:select", { combobox: this, item });
       if (!this.#alive())
-        return commitEpoch;
+        return { committed: true, commitEpoch };
       this.#markEngineMutation();
-      return commitEpoch;
+      return { committed: true, commitEpoch };
     }
     async#create(label, { input = this.#inputEl(), token = false, fallback = false } = {}) {
       const term = String(label ?? "").trim();
@@ -2545,10 +2628,15 @@
           }
           if (!token && !this.#canCreate(term, input))
             return null;
-          const commitEpoch = this.#selectItem(existing, { keepQuery: token });
-          if (commitEpoch === false)
+          const selection = this.#selectItem(existing, { keepQuery: token });
+          if (selection === false || !selection.committed)
             return null;
-          return { kind: "selected", option: existing.option ?? null, item: existing, commitEpoch };
+          return {
+            kind: "selected",
+            option: existing.option ?? null,
+            item: existing,
+            commitEpoch: selection.commitEpoch
+          };
         }
         if (!this.#canCreate(term, input))
           return null;
@@ -2637,12 +2725,12 @@
         return null;
       let created = { value: label, label };
       if (typeof this.options.create === "function") {
-        this.creating = true;
+        this.#creating = true;
         if (!fallback)
           this.#renderLoading();
         try {
           const result = await this.options.create(label, {
-            signal: this.abortController.signal,
+            signal: this.#abortController.signal,
             combobox: this,
             source: this.source,
             input,
@@ -2656,9 +2744,9 @@
             emit(this.source, "combobox:createerror", { combobox: this, label, error });
           return null;
         } finally {
-          this.creating = false;
+          this.#creating = false;
           if (!fallback && this.#alive())
-            this.#applyFilter(this.query);
+            this.#applyFilter(this.#query);
         }
       }
       if (!this.#alive())
@@ -2672,10 +2760,10 @@
           return null;
         let commitEpoch = this.#commitEpoch;
         if (!option.selected) {
-          const committed = this.#commitItemSelection(option, appeared, { keepQuery: token });
-          if (committed === false)
+          const selection = this.#commitItemSelection(option, appeared, { keepQuery: token });
+          if (!selection.committed)
             return null;
-          commitEpoch = committed;
+          commitEpoch = selection.commitEpoch;
         }
         return { item: { ...appeared, option, selected: true }, commitEpoch };
       }
@@ -2690,9 +2778,10 @@
       }
       if (!option)
         return null;
-      const commitEpoch = this.#commitItemSelection(option, created, { keepQuery: token });
-      if (commitEpoch === false) {
-        option.remove();
+      const selection = this.#commitItemSelection(option, created, { keepQuery: token });
+      if (!selection.committed) {
+        if (selection.blockedBy !== "superseded" || !option.selected)
+          option.remove();
         return null;
       }
       if (!this.#alive())
@@ -2703,7 +2792,7 @@
         selected: true
       };
       emit(this.source, "combobox:create", { combobox: this, item });
-      return { item, commitEpoch };
+      return { item, commitEpoch: selection.commitEpoch };
     }
     async#runGuard(name, payload, input = this.input) {
       const guards = this.options.guards;
@@ -2715,7 +2804,7 @@
           combobox: this,
           source: this.source,
           input,
-          signal: this.abortController.signal
+          signal: this.#abortController.signal
         });
         return { ok: result !== false, refused: result === false };
       } catch (error) {
@@ -2843,19 +2932,21 @@
       });
     }
     #dispatchNativeValueEvents() {
-      this.#commitEpoch++;
+      const commitEpoch = ++this.#commitEpoch;
+      const previousSuppress = this.#suppressInputEvent;
       this.#suppressInputEvent = true;
       try {
         this.source.dispatchEvent(new Event("input", { bubbles: true }));
         this.source.dispatchEvent(new Event("change", { bubbles: true }));
       } finally {
-        this.#suppressInputEvent = false;
+        this.#suppressInputEvent = previousSuppress;
       }
+      return commitEpoch;
     }
     #commit() {
       this.source.removeAttribute("aria-invalid");
       this.#inputEl()?.removeAttribute("aria-invalid");
-      this.#dispatchNativeValueEvents();
+      return this.#dispatchNativeValueEvents();
     }
     addOption(rawItem, { selected = false } = {}) {
       if (!this.isSelect)
@@ -2878,14 +2969,16 @@
           return false;
         if (itemOrValue instanceof HTMLOptionElement)
           item.option = itemOrValue;
-        return this.#selectItem(item, { materialize: true }) !== false;
+        const selection = this.#selectItem(item, { materialize: true });
+        return selection !== false && selection.committed;
       }
       const value = String(itemOrValue);
       const foundRaw = this.#items().find((candidate) => candidate.value === value) || this.#sourceItems().find((candidate) => candidate.value === value);
       const found = foundRaw ? foundRaw : null;
       if (!found)
         return false;
-      return this.#selectItem({ value: found.value, label: found.label }, { materialize: false }) !== false;
+      const selection = this.#selectItem({ value: found.value, label: found.label }, { materialize: false });
+      return selection !== false && selection.committed;
     }
     async remove(valueOrOption) {
       if (!this.isSelect)
@@ -2956,7 +3049,7 @@
         return false;
       for (const option of selected)
         option.selected = false;
-      this.selectionOrder = this.selectionOrder.filter((option) => option.selected);
+      this.#selectionOrder = this.#selectionOrder.filter((option) => option.selected);
       this.#commit();
       if (!this.#alive())
         return true;
@@ -2979,19 +3072,19 @@
     move(itemOrValue, index) {
       if (this.mode !== "enhanced" || !this.isMultiple || this.options.selectionOrder !== "selected" || !this.#alive() || this.#resetPending)
         return false;
-      this.selectionOrder = this.#selectedOptionsInOrder();
-      const option = itemOrValue instanceof HTMLOptionElement ? itemOrValue : this.selectionOrder.find((entry) => entry.value === String(itemOrValue));
+      this.#selectionOrder = this.#selectedOptionsInOrder();
+      const option = itemOrValue instanceof HTMLOptionElement ? itemOrValue : this.#selectionOrder.find((entry) => entry.value === String(itemOrValue));
       if (!option?.selected || option.closest("select") !== this.#selectSource())
         return false;
-      const moved = moveValueInOrder(this.selectionOrder, option, index);
+      const moved = moveValueInOrder(this.#selectionOrder, option, index);
       if (!moved)
         return false;
       const { order: nextOrder, from, to } = moved;
       const before = emit(this.source, "combobox:beforereorder", { combobox: this, value: option.value, from, to }, { cancelable: true });
       if (before.defaultPrevented || !this.#alive() || this.#resetPending)
         return false;
-      const valueChanged = nextOrder.some((entry, position) => entry.value !== this.selectionOrder[position]?.value);
-      this.selectionOrder = nextOrder;
+      const valueChanged = nextOrder.some((entry, position) => entry.value !== this.#selectionOrder[position]?.value);
+      this.#selectionOrder = nextOrder;
       this.#renderChips();
       if (valueChanged)
         this.#dispatchNativeValueEvents();
@@ -3007,16 +3100,16 @@
       return true;
     }
     async loadMore() {
-      if (!this.#alive() || !this.nextCursor || typeof this.options.load !== "function")
+      if (!this.#alive() || !this.#nextCursor || typeof this.options.load !== "function")
         return false;
-      const cursor = this.nextCursor;
+      const cursor = this.#nextCursor;
       const searchEpoch = this.#searchEpoch;
-      const pending = this.#load(this.query, { cursor, append: true, debounce: false });
+      const pending = this.#load(this.#query, { cursor, append: true, debounce: false });
       const controller = this.#loadController;
       const loaded = await pending;
       if (!this.#alive() || this.#resetPending || searchEpoch !== this.#searchEpoch || controller !== this.#loadController || controller?.signal.aborted)
         return false;
-      this.#applyFilter(this.query);
+      this.#applyFilter(this.#query);
       return loaded;
     }
     refresh() {
@@ -3030,10 +3123,10 @@
         this.#copyAccessibleName(this.#inputEl());
         mirrorDisabled(this.#inputEl(), this.source.matches(":disabled"));
         this.#inputEl().readOnly = this.source.hasAttribute("readonly");
-        const remembered = new Set(this.selectionOrder);
+        const remembered = new Set(this.#selectionOrder);
         for (const option of this.#selectSource().selectedOptions) {
           if (!remembered.has(option)) {
-            this.selectionOrder.push(option);
+            this.#selectionOrder.push(option);
             remembered.add(option);
           }
         }
@@ -3046,8 +3139,8 @@
         else
           this.#syncSingleLabel();
       }
-      this.query = this.isSelect && !this.isMultiple ? "" : this.#inputEl().value;
-      this.#applyFilter(this.query);
+      this.#query = this.isSelect && !this.isMultiple ? "" : this.#inputEl().value;
+      this.#applyFilter(this.#query);
       return this;
     }
     #syncSingleLabel() {
@@ -3089,12 +3182,12 @@
       return this.mode === "enhanced" && (this.#picker?.isOpen ?? false);
     }
     dispose() {
-      if (this.abortController.signal.aborted)
+      if (this.#abortController.signal.aborted)
         return;
       if (instances.get(this.source) === this)
         instances.delete(this.source);
       this.#loadController?.abort();
-      this.abortController.abort();
+      this.#abortController.abort();
       this.#sourceObserver?.disconnect();
       this.#sourceObserver = null;
       if (this.#sourceSyncTimer) {
@@ -3283,11 +3376,12 @@
       if (!combobox.isMultiple || combobox.options.selectionOrder !== "selected")
         return;
       const selected = new Set(source.selectedOptions);
-      combobox.selectionOrder = durable.selectionOrder.filter((option) => selected.has(option) && option.closest("select") === source);
+      const order = durable.selectionOrder.filter((option) => selected.has(option) && option.closest("select") === source);
       for (const option of source.selectedOptions) {
-        if (!combobox.selectionOrder.includes(option))
-          combobox.selectionOrder.push(option);
+        if (!order.includes(option))
+          order.push(option);
       }
+      combobox.setSelectionOrder(order);
       combobox.refresh();
     }
     #teardown() {
