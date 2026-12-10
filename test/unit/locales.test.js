@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test";
-import { getDefaultMessages, setDefaultMessages } from "../../src/messages.js";
+import { readdir } from "node:fs/promises";
+import { DEFAULT_MESSAGES, getDefaultMessages, setDefaultMessages } from "../../src/messages.js";
 
-const LOCALES = ["en", "fr", "nl", "de", "es", "it", "pt", "ru", "zh-CN"];
+// Derive the shipped locales from disk so adding a translation cannot leave the
+// catalog untested behind a hard-coded list.
+const LOCALES = (await readdir(new URL("../../src/locales", import.meta.url)))
+  .filter((file) => file.endsWith(".js"))
+  .map((file) => file.slice(0, -".js".length))
+  .sort();
 
 const load = (lang) => import(`../../src/locales/${lang}.js`);
 
@@ -21,6 +27,17 @@ test("every locale mirrors the canonical key set with non-empty strings and func
       expect(mod.default[key].length).toBeGreaterThan(0);
     }
   }
+});
+
+test("the reference locale is the immutable engine catalog", async () => {
+  const en = await load("en");
+  expect(Object.keys(en.default).sort()).toEqual(Object.keys(DEFAULT_MESSAGES).sort());
+  for (const [key, value] of Object.entries(DEFAULT_MESSAGES)) {
+    expect(en.default[key]).toBe(value);
+  }
+  // The shared catalog must not be mutable: setDefaultMessages() owns the
+  // mutable configured copy instead.
+  expect(Object.isFrozen(DEFAULT_MESSAGES)).toBe(true);
 });
 
 test("the documented extensionless locale subpath resolves through exports", async () => {

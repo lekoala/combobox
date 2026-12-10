@@ -508,6 +508,8 @@ helpers.js            pure helpers: normalize/toItem, separators/tokenizer
 source.js             native catalogue: select/datalist reading, identity
                       resolution, setOptions/addOption materialization
 results.js            filtering decisions: match/filter/score/sort, shouldLoad
+picker.js             popover surface: construction, placement, autoUpdate
+render.js             pure DOM builders for rows/chips (data in, nodes out)
 messages.js           generated UI text catalog (see section 8)
 combobox.js           orchestration/public API
 ```
@@ -515,13 +517,14 @@ combobox.js           orchestration/public API
 `source.js` and `results.js` are module-level functions that take the Combobox
 instance explicitly — they never touch `window`/`globalThis` and stay usable
 from the generated bundle. They own only decisions and native-DOM catalogue
-work; anything entangled with the picker, `activeIndex`, focus, chips, the
-observers or lifecycle stays on the class. `helpers.js` stays the only module
-that is pure/unit-testable without a DOM shim.
+work; anything entangled with `activeIndex`, focus, chips, the observers or
+lifecycle stays on the class. `picker.js` is a small controller that owns the
+popover/listbox/status nodes, placement and `autoUpdate()`, and receives narrow
+options plus open/close calls; it never decides selection or search. `render.js`
+builders receive data and return elements, with no engine state or listeners.
+`helpers.js` stays the only module that is pure/unit-testable without a DOM shim.
 
-The picker, keyboard, chips/selection and events are intentionally still
+Keyboard interaction, chips/selection and events are intentionally still
 sections inside `combobox.js`: they share the private instance state
-(`activeIndex`, focus, popover, ARIA, WeakMap chips) closely enough that
-extracting them now would turn private calls into a chatty internal API for
-little readability gain. Revisit only if the class becomes painful to read
-again.
+(`activeIndex`, focus, ARIA, WeakMap chips) closely enough that extracting them
+would turn private calls into a chatty internal API for little readability gain.

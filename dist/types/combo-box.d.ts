@@ -27,21 +27,6 @@ export type AttributeConfig = {
  */
 export declare class ComboBoxElement extends HTMLElement {
     #private;
-    /** @type {Combobox | null} */
-    _combobox: Combobox | null;
-    /** @type {ComboboxSource | null} */
-    _source: ComboboxSource | null;
-    /** @type {ComboboxOptions} */
-    _options: ComboboxOptions;
-    /** @type {MutationObserver | null} */
-    _sourceObserver: MutationObserver | null;
-    _revision: number;
-    _rebuildQueued: boolean;
-    /** @type {Array<{ resolve: (combobox: Combobox) => void, reject: (reason: any) => void }>} */
-    _readyResolvers: Array<{
-        resolve: (combobox: Combobox) => void;
-        reject: (reason: any) => void;
-    }>;
     /**
      * Read a copy of the shared default UI messages.
      * @returns {import("./messages.js").Messages}

@@ -1,19 +1,12 @@
-import { setDefaultMessages } from "../messages.js";
+import { DEFAULT_MESSAGES, setDefaultMessages } from "../messages.js";
 
 /**
- * English UI messages — canonical catalog: keys and default values match the
- * engine defaults, so `en` is the reference every other locale mirrors.
+ * English UI messages - the reference locale. It reuses the immutable engine
+ * catalog so the two can never drift; importing it restores the English text
+ * after another locale changed the configured defaults.
  * @type {import("../messages.js").Messages}
  */
-const messages = {
-  add: "Add",
-  noResults: "No results",
-  loading: "Loading…",
-  loadError: "Failed to load results",
-  create: (query) => `Create “${query}”`,
-  remove: (label) => `Remove ${label}`,
-  position: (label, position, total) => `${label} position ${position} of ${total}`,
-};
+const messages = { ...DEFAULT_MESSAGES };
 
 setDefaultMessages(messages);
 

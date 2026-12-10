@@ -286,6 +286,69 @@ test.describe("Remote loading", () => {
     expect(state.after.rows).toEqual(["Result br"]);
   });
 
+  test("a pending creation keeps its loading row when a remote load settles", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), MODERN);
+    // loading and creating are independent operations: whichever settles first
+    // must not clear the other's pending state or re-expose navigable rows.
+    const state = await page.evaluate(async () => {
+      let releaseLoad;
+      let releaseCreate;
+      let markLoad;
+      let markCreate;
+      const loadStarted = new Promise((resolve) => {
+        markLoad = resolve;
+      });
+      const createStarted = new Promise((resolve) => {
+        markCreate = resolve;
+      });
+      const combo = Combobox.getOrCreateInstance(document.getElementById("remote"), {
+        debounce: 0,
+        load: () =>
+          new Promise((resolve) => {
+            releaseLoad = () => resolve([{ value: "r", label: "Remote" }]);
+            markLoad();
+          }),
+        create: () =>
+          new Promise((resolve) => {
+            releaseCreate = () => resolve({ value: "new", label: "New" });
+            markCreate();
+          }),
+      });
+      const input = combo.input;
+      input.focus();
+      const pendingSearch = combo.search("r", { show: true });
+      await loadStarted;
+      input.value = "New";
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      await createStarted;
+      const snapshot = () => ({
+        loading: combo.loading,
+        creating: combo.creating,
+        busy: combo.busy,
+        loadingRow: !!combo.listbox.querySelector(".cb-loading"),
+      });
+      const during = snapshot();
+      releaseLoad();
+      await pendingSearch;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      const afterLoad = snapshot();
+      releaseCreate();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return {
+        during,
+        afterLoad,
+        afterCreate: snapshot(),
+        values: [...combo.source.selectedOptions].map((option) => option.value),
+      };
+    });
+    expect(state.during).toEqual({ loading: true, creating: true, busy: true, loadingRow: true });
+    // The remote response settles first: the creation is still pending, so the
+    // list stays replaced by the loading row and nothing becomes navigable.
+    expect(state.afterLoad).toEqual({ loading: false, creating: true, busy: true, loadingRow: true });
+    expect(state.afterCreate).toEqual({ loading: false, creating: false, busy: false, loadingRow: false });
+    expect(state.values).toEqual(["new"]);
+  });
+
   test("transient results stay out of the catalogue; selecting materializes only the chosen one", async ({
     page,
   }) => {

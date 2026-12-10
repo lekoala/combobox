@@ -23,8 +23,13 @@
  * @property {(label: string, position: number, total: number, context?: import("./combobox.js").ComboboxContext) => string} [position]
  */
 
-/** @type {Messages} */
-const DEFAULT_MESSAGES = {
+/**
+ * Immutable English reference catalog. Locales (including `en`) mirror these
+ * keys and values; freezing it makes accidental mutation a visible error while
+ * leaving `setDefaultMessages()` free to maintain the configured set below.
+ * @type {Readonly<Messages>}
+ */
+export const DEFAULT_MESSAGES = Object.freeze({
   add: "Add",
   noResults: "No results",
   loading: "Loading…",
@@ -32,7 +37,10 @@ const DEFAULT_MESSAGES = {
   create: (query) => `Create “${query}”`,
   remove: (label) => `Remove ${label}`,
   position: (label, position, total) => `${label} position ${position} of ${total}`,
-};
+});
+
+/** @type {Messages} */
+const configuredMessages = { ...DEFAULT_MESSAGES };
 
 /**
  * Read the current default UI messages. Returns a shallow copy; mutating
@@ -40,7 +48,7 @@ const DEFAULT_MESSAGES = {
  * @returns {Messages}
  */
 export function getDefaultMessages() {
-  return { ...DEFAULT_MESSAGES };
+  return { ...configuredMessages };
 }
 
 /**
@@ -55,7 +63,5 @@ export function getDefaultMessages() {
  * @returns {void}
  */
 export function setDefaultMessages(messages) {
-  Object.assign(DEFAULT_MESSAGES, messages);
+  Object.assign(configuredMessages, messages);
 }
-
-export { DEFAULT_MESSAGES };

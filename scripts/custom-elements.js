@@ -155,6 +155,21 @@ async function main() {
   const events = extractEvents([comboboxSource, elementSource]);
   const cssProperties = extractCssProperties(cssSource);
 
+  // A silent empty extraction would publish a manifest missing half the API.
+  // The source layout may change; that must fail the build, not the consumer.
+  const empty = Object.entries({
+    attributes,
+    "public members": members,
+    events,
+    "css properties": cssProperties,
+  })
+    .filter(([, value]) => value.length === 0)
+    .map(([label]) => label);
+  if (empty.length) {
+    console.error(`custom-elements extraction produced no ${empty.join(", ")}; check the source patterns`);
+    process.exit(1);
+  }
+
   const manifest = {
     schemaVersion: SCHEMA_VERSION,
     readme: "README.md",

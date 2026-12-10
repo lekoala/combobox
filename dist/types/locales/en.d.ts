@@ -1,6 +1,7 @@
 /**
- * English UI messages — canonical catalog: keys and default values match the
- * engine defaults, so `en` is the reference every other locale mirrors.
+ * English UI messages - the reference locale. It reuses the immutable engine
+ * catalog so the two can never drift; importing it restores the English text
+ * after another locale changed the configured defaults.
  * @type {import("../messages.js").Messages}
  */
 declare const messages: import("../messages.js").Messages;

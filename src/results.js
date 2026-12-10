@@ -11,6 +11,20 @@
 import { hasOwn, prepareFieldMatcher, rankByScore } from "./helpers.js";
 
 /**
+ * The context every filtering hook receives. One definition keeps the hook
+ * surface (combobox/source/input) identical across match/filter/score/sort.
+ * @param {import("./combobox.js").Combobox} combobox
+ * @returns {import("./combobox.js").ComboboxContext}
+ */
+function contextOf(combobox) {
+  return {
+    combobox,
+    source: combobox.source,
+    input: /** @type {HTMLInputElement} */ (combobox.input),
+  };
+}
+
+/**
  * Decision helper: an empty query is "no textual search", so the matcher
  * (including a custom match) has nothing to decide — everything passes the
  * match stage (`filter` admissibility still applies independently).
@@ -20,24 +34,14 @@ import { hasOwn, prepareFieldMatcher, rankByScore } from "./helpers.js";
  * @param {import("./combobox.js").Combobox} combobox
  * @param {import("./helpers.js").ComboboxItem} item
  * @param {string} query
- * @param {(value: any) => boolean} [matcher]
+ * @param {(value: any) => boolean} matcher Prepared once per filtering pass
  * @returns {boolean}
  */
-export function matchesItem(
-  combobox,
-  item,
-  query,
-  matcher = prepareFieldMatcher(query, combobox.options.match),
-) {
+export function matchesItem(combobox, item, query, matcher) {
   if (!query) return true;
 
-  const input = /** @type {HTMLInputElement} */ (combobox.input);
   if (typeof combobox.options.match === "function") {
-    return combobox.options.match(item, query, {
-      combobox,
-      source: combobox.source,
-      input,
-    });
+    return combobox.options.match(item, query, contextOf(combobox));
   }
 
   const fields = Array.isArray(combobox.options.searchFields)
@@ -59,10 +63,9 @@ export function matchesItem(
  * @returns {boolean}
  */
 export function shouldLoadRemote(combobox, query) {
-  const input = /** @type {HTMLInputElement} */ (combobox.input);
   if (
     typeof combobox.options.shouldLoad === "function" &&
-    !combobox.options.shouldLoad(query, { combobox, source: combobox.source, input })
+    !combobox.options.shouldLoad(query, contextOf(combobox))
   ) {
     return false;
   }
@@ -83,14 +86,13 @@ export function shouldLoadRemote(combobox, query) {
  * @returns {import("./helpers.js").ComboboxItem[]}
  */
 export function computeFilteredItems(combobox, items, query) {
-  const input = /** @type {HTMLInputElement} */ (combobox.input);
   const matcher = prepareFieldMatcher(query, combobox.options.match);
   let visible = items.filter((item) => {
     if (combobox.isMultiple && item.selected && !combobox.options.toggleSelected) return false;
     return matchesItem(combobox, item, query, matcher);
   });
 
-  const context = { combobox, source: combobox.source, input };
+  const context = contextOf(combobox);
 
   if (typeof combobox.options.filter === "function") {
     visible = visible.filter((item) => combobox.options.filter(item, query, context));
@@ -116,7 +118,7 @@ export function computeFilteredItems(combobox, items, query) {
  * @returns {import("./helpers.js").ComboboxItem[]}
  */
 export function visibleItemsFor(combobox) {
-  if (combobox.loading || combobox.loadError) return [];
+  if (combobox.busy || combobox.loadError) return [];
   return combobox.options.maxOptions > 0
     ? combobox.filteredItems.slice(0, combobox.options.maxOptions)
     : combobox.filteredItems;

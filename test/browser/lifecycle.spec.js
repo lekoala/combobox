@@ -488,7 +488,6 @@ test.describe("Native source restoration", () => {
         instanceGone: Combobox.getInstance(source) === null,
         controlGone: document.querySelectorAll(".cb-control").length === 0,
         popoverGone: document.querySelectorAll(".cb-popover").length === 0,
-        observerGone: combo._sourceObserver === null,
         sourceRestored: !source.hasAttribute("aria-hidden"),
       };
     });
@@ -496,7 +495,6 @@ test.describe("Native source restoration", () => {
     expect(state.instanceGone).toBe(true);
     expect(state.controlGone).toBe(true);
     expect(state.popoverGone).toBe(true);
-    expect(state.observerGone).toBe(true);
     expect(state.sourceRestored).toBe(true);
   });
 

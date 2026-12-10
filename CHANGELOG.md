@@ -6,9 +6,27 @@ The changelog highlights user-facing changes rather than listing every build, de
 
 ## [Unreleased]
 
+### Added
+
+- `combobox.creating` reports an async `create()` callback in flight, and `combobox.busy` merges it with `combobox.loading` for rendering and navigation.
+
+### Fixed
+
+- A pending async creation and a pending remote load no longer clear each other's loading state. `loading` tracks the remote request, `creating` tracks the creation, and the merged `busy` view keeps the loading row (and non-navigable list) until both settle.
+- A search started synchronously from a `beforefilter` listener now owns the result: the superseded search drops its continuation instead of applying stale results or results from a cancelled load.
+- The `en` locale reuses the immutable engine catalog, restoring `Loading…` and the canonical curly quotes after any other locale import.
+- The syntax gate now parses `src/locales/` too, and the package gate rejects wildcard `exports`/`sideEffects` targets that match no shipped file.
+
 ### Documentation
 
 - The main demo shows application-authored picker actions above and below the suggestions, including a Clear all teams button, and a CSS layout with selection badges below the search field.
+- Documented the three separate states (`source.value`, `input.value`, `query`), the independent `loading`/`creating` flags, and the merged `busy` view.
+
+### Internal
+
+- Split the popover lifecycle into `src/picker.js` and pure row/chip DOM construction into `src/render.js`; both receive data or narrow options instead of piloting engine state.
+- Consolidated native option conversion and grouped insertion in `src/source.js`.
+- Internal engine and `<combo-box>` state is private (`#`); the documented instance API is the public surface.
 
 ## [0.8.3] - 2026-11-27
 

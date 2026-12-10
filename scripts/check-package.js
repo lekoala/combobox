@@ -86,10 +86,32 @@ function collectExportTargets(entry) {
   return targets;
 }
 
+/**
+ * Expand a package-relative glob (single `*` wildcard allowed) over the tarball
+ * paths. Node resolves wildcard subpaths per file, so a wildcard target that
+ * matches nothing makes the documented subpath unusable.
+ * @param {string} pattern
+ * @param {string[]} candidates
+ * @returns {boolean}
+ */
+function globMatches(pattern, candidates) {
+  const rel = pattern.replace(/^\.\//, "");
+  const regex = new RegExp(
+    `^${rel
+      .split("*")
+      .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+      .join("[^/]*")}$`,
+  );
+  return candidates.some((candidate) => regex.test(candidate));
+}
+
 for (const [subpath, entry] of Object.entries(pkg.exports ?? {})) {
-  // Wildcard subpaths are resolved by Node per file; assert the referenced
-  // glob expands inside the package instead of a single file.
   if (subpath.includes("*")) {
+    for (const target of collectExportTargets(entry)) {
+      if (!globMatches(target, paths)) {
+        errors.push(`exports["${subpath}"] -> ${target} matches no file in package`);
+      }
+    }
     continue;
   }
   for (const target of collectExportTargets(entry)) {
@@ -103,12 +125,8 @@ for (const [subpath, entry] of Object.entries(pkg.exports ?? {})) {
 // Every sideEffects entry must resolve to a real file inside the tarball: a
 // stale CSS/bundle path there would silently break bundler tree-shaking slots.
 for (const target of pkg.sideEffects ?? []) {
-  const rel = target.replace(/^\.\//, "");
-  if (rel.includes("*")) {
-    continue;
-  }
-  if (!has(rel)) {
-    errors.push(`sideEffects -> ${target} not found in package`);
+  if (!globMatches(target, paths)) {
+    errors.push(`sideEffects -> ${target} matches no file in package`);
   }
 }
 

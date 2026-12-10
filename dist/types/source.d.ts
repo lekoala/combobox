@@ -33,6 +33,9 @@ export declare function isOptionDisabled(option: HTMLOptionElement): boolean;
  * @returns {import("./helpers.js").ComboboxItem}
  */
 export declare function optionToItem(option: HTMLOptionElement): import("./helpers.js").ComboboxItem;
+export type PreservedItem = import("./helpers.js").ComboboxItem & {
+    groupNode: HTMLOptGroupElement | null;
+};
 /**
  * Read the native catalogue as canonical items: the select's
  * `<option>`/`<optgroup>` set, or the `<datalist>` for an
