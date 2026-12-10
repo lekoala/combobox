@@ -36,8 +36,13 @@ export type Messages = {
  *   Remove-button accessible label for a chip.
  * @property {(label: string, position: number, total: number, context?: import("./combobox.js").ComboboxContext) => string} [position]
  */
-/** @type {Messages} */
-declare const DEFAULT_MESSAGES: Messages;
+/**
+ * Immutable English reference catalog. Locales (including `en`) mirror these
+ * keys and values; freezing it makes accidental mutation a visible error while
+ * leaving `setDefaultMessages()` free to maintain the configured set below.
+ * @type {Readonly<Messages>}
+ */
+export declare const DEFAULT_MESSAGES: Readonly<Messages>;
 /**
  * Read the current default UI messages. Returns a shallow copy; mutating
  * the result does not affect the engine.
@@ -56,5 +61,4 @@ export declare function getDefaultMessages(): Messages;
  * @returns {void}
  */
 export declare function setDefaultMessages(messages: Partial<Messages>): void;
-export { DEFAULT_MESSAGES };
 //# sourceMappingURL=messages.d.ts.map

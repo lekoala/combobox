@@ -150,13 +150,17 @@ test.describe("observeSource", () => {
 
   test("observeSource is opt-in and defaults to off", async ({ page }) => {
     await init(page, "syncs");
-    const observed = await page.evaluate(() => {
+    const observed = await page.evaluate(async () => {
       const combo = Combobox.getInstance(document.getElementById("syncs"));
-      const observed = combo._sourceObserver;
-      return { option: combo.options.observeSource, observer: observed };
+      const before = combo.filteredItems.length;
+      // Without observeSource an external catalogue mutation is not adopted
+      // until an explicit sync()/refresh().
+      document.getElementById("syncs").append(new Option("Unobserved", "unobserved"));
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      return { option: combo.options.observeSource, before, after: combo.filteredItems.length };
     });
     expect(observed.option).toBe(false);
-    expect(observed.observer).toBeNull();
+    expect(observed.after).toBe(observed.before);
   });
 
   test("external mutations are batched into a single refresh", async ({ page }) => {

@@ -286,6 +286,69 @@ test.describe("Remote loading", () => {
     expect(state.after.rows).toEqual(["Result br"]);
   });
 
+  test("a pending creation keeps its loading row when a remote load settles", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), MODERN);
+    // loading and creating are independent operations: whichever settles first
+    // must not clear the other's pending state or re-expose navigable rows.
+    const state = await page.evaluate(async () => {
+      let releaseLoad;
+      let releaseCreate;
+      let markLoad;
+      let markCreate;
+      const loadStarted = new Promise((resolve) => {
+        markLoad = resolve;
+      });
+      const createStarted = new Promise((resolve) => {
+        markCreate = resolve;
+      });
+      const combo = Combobox.getOrCreateInstance(document.getElementById("remote"), {
+        debounce: 0,
+        load: () =>
+          new Promise((resolve) => {
+            releaseLoad = () => resolve([{ value: "r", label: "Remote" }]);
+            markLoad();
+          }),
+        create: () =>
+          new Promise((resolve) => {
+            releaseCreate = () => resolve({ value: "new", label: "New" });
+            markCreate();
+          }),
+      });
+      const input = combo.input;
+      input.focus();
+      const pendingSearch = combo.search("r", { show: true });
+      await loadStarted;
+      input.value = "New";
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      await createStarted;
+      const snapshot = () => ({
+        loading: combo.loading,
+        creating: combo.creating,
+        busy: combo.busy,
+        loadingRow: !!combo.listbox.querySelector(".cb-loading"),
+      });
+      const during = snapshot();
+      releaseLoad();
+      await pendingSearch;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      const afterLoad = snapshot();
+      releaseCreate();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return {
+        during,
+        afterLoad,
+        afterCreate: snapshot(),
+        values: [...combo.source.selectedOptions].map((option) => option.value),
+      };
+    });
+    expect(state.during).toEqual({ loading: true, creating: true, busy: true, loadingRow: true });
+    // The remote response settles first: the creation is still pending, so the
+    // list stays replaced by the loading row and nothing becomes navigable.
+    expect(state.afterLoad).toEqual({ loading: false, creating: true, busy: true, loadingRow: true });
+    expect(state.afterCreate).toEqual({ loading: false, creating: false, busy: false, loadingRow: false });
+    expect(state.values).toEqual(["new"]);
+  });
+
   test("transient results stay out of the catalogue; selecting materializes only the chosen one", async ({
     page,
   }) => {
@@ -1169,4 +1232,182 @@ test.describe("Superseded remote responses", () => {
     });
     expect(state).toEqual({ hideResult: false, afterClosedHide: false, afterExternalHide: false });
   });
+});
+
+test("a creation settling first keeps the remote loading row until the load settles", async ({ page }) => {
+  await setup(page, "/test/fixtures/remote.html");
+  test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
+  const state = await page.evaluate(async () => {
+    let releaseLoad;
+    let releaseCreate;
+    let markLoad;
+    let markCreate;
+    const loadStarted = new Promise((resolve) => {
+      markLoad = resolve;
+    });
+    const createStarted = new Promise((resolve) => {
+      markCreate = resolve;
+    });
+    const combo = Combobox.getOrCreateInstance(document.getElementById("remote"), {
+      debounce: 0,
+      load: () =>
+        new Promise((resolve) => {
+          releaseLoad = () => resolve([{ value: "r", label: "Remote" }]);
+          markLoad();
+        }),
+      create: () =>
+        new Promise((resolve) => {
+          releaseCreate = () => resolve({ value: "new", label: "New" });
+          markCreate();
+        }),
+    });
+    const input = combo.input;
+    input.focus();
+    const pendingSearch = combo.search("r", { show: true });
+    await loadStarted;
+    input.value = "New";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await createStarted;
+    const snapshot = () => ({
+      loading: combo.loading,
+      creating: combo.creating,
+      busy: combo.busy,
+      loadingRow: !!combo.listbox.querySelector(".cb-loading"),
+    });
+    releaseCreate();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const afterCreate = snapshot();
+    releaseLoad();
+    await pendingSearch;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    return { afterCreate, afterLoad: snapshot() };
+  });
+  expect(state.afterCreate).toEqual({ loading: true, creating: false, busy: true, loadingRow: true });
+  expect(state.afterLoad).toEqual({ loading: false, creating: false, busy: false, loadingRow: false });
+});
+
+test("a rejected creation keeps the remote loading state while the load is pending", async ({ page }) => {
+  await setup(page, "/test/fixtures/remote.html");
+  test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
+  const state = await page.evaluate(async () => {
+    let releaseLoad;
+    let releaseCreate;
+    let markLoad;
+    let markCreate;
+    const loadStarted = new Promise((resolve) => {
+      markLoad = resolve;
+    });
+    const createStarted = new Promise((resolve) => {
+      markCreate = resolve;
+    });
+    let createErrors = 0;
+    const select = document.getElementById("remote");
+    select.addEventListener("combobox:createerror", () => createErrors++);
+    const combo = Combobox.getOrCreateInstance(select, {
+      debounce: 0,
+      load: () =>
+        new Promise((resolve) => {
+          releaseLoad = () => resolve([{ value: "r", label: "Remote" }]);
+          markLoad();
+        }),
+      create: () =>
+        new Promise((_, reject) => {
+          releaseCreate = () => reject(new Error("Creation failed"));
+          markCreate();
+        }),
+    });
+    const input = combo.input;
+    input.focus();
+    const pendingSearch = combo.search("r", { show: true });
+    await loadStarted;
+    input.value = "New";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await createStarted;
+    const snapshot = () => ({
+      loading: combo.loading,
+      creating: combo.creating,
+      busy: combo.busy,
+      loadingRow: !!combo.listbox.querySelector(".cb-loading"),
+    });
+    releaseCreate();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const afterReject = snapshot();
+    releaseLoad();
+    await pendingSearch;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    return {
+      afterReject,
+      afterLoad: snapshot(),
+      createErrors,
+      hasNew: [...select.options].some((option) => option.value === "new"),
+      values: [...select.selectedOptions].map((option) => option.value),
+    };
+  });
+  expect(state.afterReject).toEqual({ loading: true, creating: false, busy: true, loadingRow: true });
+  expect(state.afterLoad).toEqual({ loading: false, creating: false, busy: false, loadingRow: false });
+  expect(state.createErrors).toBe(1);
+  expect(state.hasNew).toBe(false);
+  expect(state.values).toEqual([""]);
+});
+
+test("form reset invalidates a pending creation and aborts the pending load", async ({ page }) => {
+  await setup(page, "/test/fixtures/remote.html");
+  test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
+  const state = await page.evaluate(async () => {
+    let releaseLoad;
+    let releaseCreate;
+    let markLoad;
+    let markCreate;
+    const loadStarted = new Promise((resolve) => {
+      markLoad = resolve;
+    });
+    const createStarted = new Promise((resolve) => {
+      markCreate = resolve;
+    });
+    let loads = 0;
+    const select = document.getElementById("remote");
+    select.addEventListener("combobox:load", () => loads++);
+    const combo = Combobox.getOrCreateInstance(select, {
+      debounce: 0,
+      load: () =>
+        new Promise((resolve) => {
+          releaseLoad = () => resolve([{ value: "r", label: "Remote" }]);
+          markLoad();
+        }),
+      create: () =>
+        new Promise((resolve) => {
+          releaseCreate = () => resolve({ value: "new", label: "New" });
+          markCreate();
+        }),
+    });
+    const input = combo.input;
+    input.focus();
+    const pendingSearch = combo.search("r", { show: true });
+    await loadStarted;
+    input.value = "New";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await createStarted;
+    document.getElementById("remote-form").reset();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    releaseCreate();
+    releaseLoad();
+    await pendingSearch;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return {
+      loading: combo.loading,
+      creating: combo.creating,
+      busy: combo.busy,
+      loads,
+      hasNew: [...select.options].some((option) => option.value === "new"),
+      values: [...select.selectedOptions].map((option) => option.value),
+      query: combo.query,
+    };
+  });
+  expect(state.loading).toBe(false);
+  expect(state.creating).toBe(false);
+  expect(state.busy).toBe(false);
+  expect(state.loads).toBe(0);
+  expect(state.hasNew).toBe(false);
+  expect(state.values).toEqual([""]);
+  expect(state.query).toBe("");
 });

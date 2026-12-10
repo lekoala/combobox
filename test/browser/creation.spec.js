@@ -717,6 +717,40 @@ test.describe("Creation vetoes", () => {
     expect(state.selected).toEqual([]);
   });
 
+  test("a beforeselect handler that disables the new option leaves no selected trace", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), MODERN);
+    const state = await page.evaluate(async () => {
+      const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
+      const form = document.createElement("form");
+      form.innerHTML = `<select name="choice"></select>`;
+      document.body.append(form);
+      const select = form.querySelector("select");
+      const combo = Combobox.getOrCreateInstance(select, { create: true });
+      let creates = 0;
+      select.addEventListener("combobox:create", () => creates++);
+      select.addEventListener("combobox:beforeselect", (event) => {
+        // The browser auto-selects the first option of an empty single select;
+        // disabling it must not leave that refused option selected.
+        if (event.detail.item.option) event.detail.item.option.disabled = true;
+      });
+      await combo.setQuery("New");
+      combo.input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await tick();
+      const result = {
+        options: select.options.length,
+        selected: select.selectedOptions.length,
+        value: select.value,
+        creates,
+        input: combo.input.value,
+      };
+      combo.dispose();
+      form.remove();
+      return result;
+    });
+
+    expect(state).toEqual({ options: 0, selected: 0, value: "", creates: 0, input: "New" });
+  });
+
   test("createOnBlur keeps the typed text when creation is refused", async ({ page }) => {
     test.skip(!(await modernSupported(page)), MODERN);
     const state = await page.evaluate(async () => {

@@ -1,5 +1,167 @@
 /*** @lekoala/combobox v0.8.3 - https://github.com/lekoala/combobox ***/
 (() => {
+  // src/helpers.js
+  function hasOwn(object, key) {
+    return Object.prototype.hasOwnProperty.call(object, key);
+  }
+  function escapeRegExp(value) {
+    return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+  function stripDiacritics(value) {
+    return String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  }
+  function normalize(value) {
+    return stripDiacritics(value).toLocaleLowerCase();
+  }
+  function prepareFieldMatcher(query, mode) {
+    const strategy = String(mode).toLowerCase();
+    if (strategy === "pattern") {
+      try {
+        const source = String(query ?? "");
+        const pattern = new RegExp(source, "i");
+        const foldedQuery = stripDiacritics(source);
+        const foldedPattern = foldedQuery === source ? pattern : new RegExp(foldedQuery, "i");
+        return (value) => {
+          const raw = String(value ?? "");
+          return pattern.test(raw) || foldedPattern.test(stripDiacritics(raw));
+        };
+      } catch {
+        return () => false;
+      }
+    }
+    const lookup = normalize(query);
+    return (value) => {
+      const normalized = normalize(value);
+      switch (strategy) {
+        case "startswith":
+          return normalized.startsWith(lookup);
+        case "fuzzy":
+          return fuzzyMatch(normalized, lookup);
+        default:
+          return normalized.includes(lookup);
+      }
+    };
+  }
+  function toItem(raw, fields = null) {
+    if (raw == null)
+      return null;
+    if (typeof raw === "string" || typeof raw === "number") {
+      return { value: String(raw), label: String(raw) };
+    }
+    if (fields && (fields.labelField || fields.valueField) && !hasOwn(raw, "value") && !hasOwn(raw, "label")) {
+      const value = (fields.valueField && raw[fields.valueField]) ?? raw.id ?? raw.label ?? "";
+      const label = (fields.labelField && raw[fields.labelField]) ?? raw.text ?? raw.value ?? raw.id ?? "";
+      return { ...raw, value: String(value ?? ""), label: String(label ?? "") };
+    } else {
+      const value = raw.value ?? raw.id ?? raw.label ?? "";
+      const label = raw.label ?? raw.text ?? raw.value ?? raw.id ?? "";
+      return { ...raw, value: String(value ?? ""), label: String(label ?? "") };
+    }
+  }
+  function parseSeparators(raw) {
+    if (Array.isArray(raw)) {
+      return raw.map(String).filter((separator) => separator.length > 0);
+    }
+    if (raw == null)
+      return [];
+    return String(raw).split("|").filter((separator) => separator.length > 0);
+  }
+  function prepareTokenSplitter(separators) {
+    const kinds = parseSeparators(separators).sort((a, b) => b.length - a.length);
+    const pattern = kinds.length ? new RegExp(`(${kinds.map(escapeRegExp).join("|")})`, "g") : null;
+    return (input) => {
+      const text = String(input ?? "");
+      if (!text || !pattern)
+        return { done: [], rest: text };
+      const parts = text.split(pattern);
+      const done = [];
+      for (let index = 1;index < parts.length; index += 2) {
+        done.push({ text: parts[index - 1], sep: parts[index] });
+      }
+      return { done, rest: parts[parts.length - 1] };
+    };
+  }
+  function rankByScore(items, score) {
+    return items.map((item, index) => ({ item, index, score: score(item, index) })).filter((entry) => entry.score !== false && entry.score !== null).sort((a, b) => Number(b.score) - Number(a.score) || a.index - b.index).map((entry) => entry.item);
+  }
+  function reconcileSelected(values, order) {
+    const remaining = new Set(values);
+    const result = [];
+    for (const value of order) {
+      if (remaining.has(value)) {
+        result.push(value);
+        remaining.delete(value);
+      }
+    }
+    result.push(...remaining);
+    return result;
+  }
+  function moveValueInOrder(list, identity, index) {
+    const order = [...list];
+    const from = order.indexOf(identity);
+    if (from < 0)
+      return null;
+    const target = Number(index);
+    if (!Number.isFinite(target))
+      return null;
+    const to = Math.max(0, Math.min(target, order.length - 1));
+    if (from === to)
+      return null;
+    order.splice(to, 0, ...order.splice(from, 1));
+    return { order, from, to };
+  }
+  function parseList(raw) {
+    if (raw == null)
+      return [];
+    return String(raw).split(",").map((entry) => entry.trim()).filter(Boolean);
+  }
+  function booleanAttribute(element, name) {
+    if (!element.hasAttribute(name))
+      return;
+    return element.getAttribute(name) !== "false";
+  }
+  function parseInteger(raw) {
+    if (raw == null)
+      return;
+    const number = Number(raw);
+    return Number.isInteger(number) ? number : undefined;
+  }
+  function fuzzyMatch(str, lookup) {
+    const wanted = String(lookup ?? "");
+    if (!wanted.trim())
+      return true;
+    if (str.includes(wanted))
+      return true;
+    let pos = 0;
+    for (const char of wanted) {
+      if (char === " ")
+        continue;
+      const index = str.indexOf(char, pos);
+      if (index === -1)
+        return false;
+      pos = index + char.length;
+    }
+    return true;
+  }
+
+  // src/messages.js
+  var DEFAULT_MESSAGES = Object.freeze({
+    add: "Add",
+    noResults: "No results",
+    loading: "Loading…",
+    loadError: "Failed to load results",
+    create: (query) => `Create “${query}”`,
+    remove: (label) => `Remove ${label}`,
+    position: (label, position, total) => `${label} position ${position} of ${total}`
+  });
+  var configuredMessages = { ...DEFAULT_MESSAGES };
+  function getDefaultMessages() {
+    return { ...configuredMessages };
+  }
+  function setDefaultMessages(messages) {
+    Object.assign(configuredMessages, messages);
+  }
+
   // node_modules/@lekoala/floating/src/floating.js
   function crossAxisFor(side) {
     return side === "top" || side === "bottom" ? "x" : "y";
@@ -370,178 +532,217 @@
     return true;
   }
 
-  // src/helpers.js
-  function hasOwn(object, key) {
-    return Object.prototype.hasOwnProperty.call(object, key);
-  }
-  function escapeRegExp(value) {
-    return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  }
-  function stripDiacritics(value) {
-    return String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-  }
-  function normalize(value) {
-    return stripDiacritics(value).toLocaleLowerCase();
-  }
-  function prepareFieldMatcher(query, mode) {
-    const strategy = String(mode).toLowerCase();
-    if (strategy === "pattern") {
+  // src/picker.js
+  var TYPOGRAPHY = [
+    "font-family",
+    "font-size",
+    "font-style",
+    "font-weight",
+    "font-stretch",
+    "font-variant",
+    "font-feature-settings",
+    "font-variation-settings",
+    "font-kerning",
+    "font-optical-sizing",
+    "line-height",
+    "letter-spacing"
+  ];
+
+  class Picker {
+    #popover;
+    #listbox;
+    #status;
+    #anchor;
+    #stopAutoUpdate = null;
+    #space = "viewport";
+    constructor({ anchor, input, isMultiple, id, source }) {
+      const popover = document.createElement("div");
+      popover.className = "cb-popover";
+      popover.popover = "manual";
+      const listbox = document.createElement("div");
+      listbox.className = "cb-listbox";
+      listbox.role = "listbox";
+      listbox.id = `combobox-listbox-${id}`;
+      if (isMultiple)
+        listbox.setAttribute("aria-multiselectable", "true");
+      const status = document.createElement("div");
+      status.className = "cb-status";
+      status.setAttribute("role", "status");
+      status.setAttribute("aria-live", "polite");
+      popover.append(listbox, status);
+      const dialog = source.closest("dialog");
+      (dialog || document.body).append(popover);
+      const typography = getComputedStyle(input);
+      for (const property of TYPOGRAPHY) {
+        popover.style.setProperty(property, typography.getPropertyValue(property));
+      }
+      this.#popover = popover;
+      this.#listbox = listbox;
+      this.#status = status;
+      this.#anchor = anchor;
+    }
+    get popover() {
+      return this.#popover;
+    }
+    get listbox() {
+      return this.#listbox;
+    }
+    get status() {
+      return this.#status;
+    }
+    get isOpen() {
+      return this.#popover.matches(":popover-open");
+    }
+    open(space, input) {
       try {
-        const source = String(query ?? "");
-        const pattern = new RegExp(source, "i");
-        const foldedQuery = stripDiacritics(source);
-        const foldedPattern = foldedQuery === source ? pattern : new RegExp(foldedQuery, "i");
-        return (value) => {
-          const raw = String(value ?? "");
-          return pattern.test(raw) || foldedPattern.test(stripDiacritics(raw));
-        };
+        this.#popover.showPopover({ source: input });
       } catch {
-        return () => false;
+        this.#popover.showPopover();
       }
+      this.#space = space === "document" ? "document" : "viewport";
+      this.#popover.style.position = this.#space === "document" ? "absolute" : "fixed";
+      this.position();
+      this.start();
     }
-    const lookup = normalize(query);
-    return (value) => {
-      const normalized = normalize(value);
-      switch (strategy) {
-        case "startswith":
-          return normalized.startsWith(lookup);
-        case "fuzzy":
-          return fuzzyMatch(normalized, lookup);
-        default:
-          return normalized.includes(lookup);
-      }
-    };
-  }
-  function toItem(raw, fields = null) {
-    if (raw == null)
-      return null;
-    if (typeof raw === "string" || typeof raw === "number") {
-      return { value: String(raw), label: String(raw) };
+    position() {
+      const width = this.#anchor.getBoundingClientRect().width;
+      this.#popover.style.inlineSize = `${width}px`;
+      return reposition(this.#anchor, this.#popover, {
+        placement: "bottom-start",
+        distance: 4,
+        flip: true,
+        shift: true,
+        coordinateSpace: this.#space
+      });
     }
-    if (fields && (fields.labelField || fields.valueField) && !hasOwn(raw, "value") && !hasOwn(raw, "label")) {
-      const value = (fields.valueField && raw[fields.valueField]) ?? raw.id ?? raw.label ?? "";
-      const label = (fields.labelField && raw[fields.labelField]) ?? raw.text ?? raw.value ?? raw.id ?? "";
-      return { ...raw, value: String(value ?? ""), label: String(label ?? "") };
-    } else {
-      const value = raw.value ?? raw.id ?? raw.label ?? "";
-      const label = raw.label ?? raw.text ?? raw.value ?? raw.id ?? "";
-      return { ...raw, value: String(value ?? ""), label: String(label ?? "") };
+    start() {
+      this.stop();
+      this.#stopAutoUpdate = autoUpdate(this.#anchor, this.#popover, () => this.position());
     }
-  }
-  function parseSeparators(raw) {
-    if (Array.isArray(raw)) {
-      return raw.map(String).filter((separator) => separator.length > 0);
+    stop() {
+      this.#stopAutoUpdate?.();
+      this.#stopAutoUpdate = null;
     }
-    if (raw == null)
-      return [];
-    return String(raw).split("|").filter((separator) => separator.length > 0);
-  }
-  function prepareTokenSplitter(separators) {
-    const kinds = parseSeparators(separators).sort((a, b) => b.length - a.length);
-    const pattern = kinds.length ? new RegExp(`(${kinds.map(escapeRegExp).join("|")})`, "g") : null;
-    return (input) => {
-      const text = String(input ?? "");
-      if (!text || !pattern)
-        return { done: [], rest: text };
-      const parts = text.split(pattern);
-      const done = [];
-      for (let index = 1;index < parts.length; index += 2) {
-        done.push({ text: parts[index - 1], sep: parts[index] });
-      }
-      return { done, rest: parts[parts.length - 1] };
-    };
-  }
-  function rankByScore(items, score) {
-    return items.map((item, index) => ({ item, index, score: score(item, index) })).filter((entry) => entry.score !== false && entry.score !== null).sort((a, b) => Number(b.score) - Number(a.score) || a.index - b.index).map((entry) => entry.item);
-  }
-  function reconcileSelected(values, order) {
-    const remaining = new Set(values);
-    const result = [];
-    for (const value of order) {
-      if (remaining.has(value)) {
-        result.push(value);
-        remaining.delete(value);
-      }
+    close() {
+      this.stop();
+      this.#popover.hidePopover();
     }
-    result.push(...remaining);
-    return result;
-  }
-  function moveValueInOrder(list, identity, index) {
-    const order = [...list];
-    const from = order.indexOf(identity);
-    if (from < 0)
-      return null;
-    const target = Number(index);
-    if (!Number.isFinite(target))
-      return null;
-    const to = Math.max(0, Math.min(target, order.length - 1));
-    if (from === to)
-      return null;
-    order.splice(to, 0, ...order.splice(from, 1));
-    return { order, from, to };
-  }
-  function parseList(raw) {
-    if (raw == null)
-      return [];
-    return String(raw).split(",").map((entry) => entry.trim()).filter(Boolean);
-  }
-  function booleanAttribute(element, name) {
-    if (!element.hasAttribute(name))
-      return;
-    return element.getAttribute(name) !== "false";
-  }
-  function parseInteger(raw) {
-    if (raw == null)
-      return;
-    const number = Number(raw);
-    return Number.isInteger(number) ? number : undefined;
-  }
-  function fuzzyMatch(str, lookup) {
-    const wanted = String(lookup ?? "");
-    if (!wanted.trim())
-      return true;
-    if (str.includes(wanted))
-      return true;
-    let pos = 0;
-    for (const char of wanted) {
-      if (char === " ")
-        continue;
-      const index = str.indexOf(char, pos);
-      if (index === -1)
-        return false;
-      pos = index + char.length;
+    dispose() {
+      this.stop();
+      this.#popover.remove();
     }
-    return true;
   }
 
-  // src/messages.js
-  var DEFAULT_MESSAGES = {
-    add: "Add",
-    noResults: "No results",
-    loading: "Loading…",
-    loadError: "Failed to load results",
-    create: (query) => `Create “${query}”`,
-    remove: (label) => `Remove ${label}`,
-    position: (label, position, total) => `${label} position ${position} of ${total}`
-  };
-  function getDefaultMessages() {
-    return { ...DEFAULT_MESSAGES };
+  // src/render.js
+  function setContent(element, content) {
+    element.replaceChildren();
+    if (content instanceof Node) {
+      element.append(content);
+    } else if (content !== null && content !== undefined) {
+      element.textContent = String(content);
+    }
   }
-  function setDefaultMessages(messages) {
-    Object.assign(DEFAULT_MESSAGES, messages);
+  function createRemoveIcon() {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 20 20");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", "M4 4l12 12m0-12L4 16");
+    svg.append(path);
+    return svg;
+  }
+  function createOptionRow({ item, index, id, query, render, combobox }) {
+    const option = document.createElement("div");
+    option.className = "cb-option";
+    option.id = `combobox-option-${id}-${index}`;
+    option.role = "option";
+    option.tabIndex = -1;
+    option.dataset.index = String(index);
+    option.setAttribute("aria-selected", String(Boolean(item.selected)));
+    if (item.option?.title || item.title)
+      option.title = item.option?.title ?? item.title ?? "";
+    if (item.disabled)
+      option.setAttribute("aria-disabled", "true");
+    const rendered = render.option?.(item, {
+      query,
+      selected: item.selected,
+      combobox
+    });
+    const label = document.createElement("span");
+    label.className = "cb-option-label";
+    setContent(label, rendered ?? item.label);
+    option.append(label);
+    return option;
+  }
+  function createGroupHeader({ group, index, id, render, combobox }) {
+    const wrapper = document.createElement("div");
+    wrapper.className = "cb-option-group";
+    wrapper.role = "group";
+    const header = document.createElement("div");
+    header.className = "cb-group";
+    header.id = `combobox-group-${id}-${index}`;
+    header.setAttribute("role", "presentation");
+    setContent(header, render.group?.(group, { combobox }) ?? group);
+    wrapper.setAttribute("aria-labelledby", header.id);
+    wrapper.append(header);
+    return wrapper;
+  }
+  function createCreateRow({ query, render, messages, combobox, source, input }) {
+    const create = document.createElement("div");
+    create.className = "cb-option cb-create";
+    create.tabIndex = -1;
+    create.role = "option";
+    const rendered = render.create?.(query, { combobox });
+    const label = document.createElement("span");
+    label.className = "cb-option-label";
+    setContent(label, rendered ?? messages.create?.(query, { combobox, source, input }) ?? query);
+    create.append(label);
+    return create;
+  }
+  function createStatusRow({ modifier, content }) {
+    const row = document.createElement("div");
+    row.className = modifier ? `cb-empty ${modifier}` : "cb-empty";
+    setContent(row, content);
+    return row;
+  }
+  function createChip({ item, option, classes, removable, render, messages, combobox, source, input }) {
+    const chip = document.createElement("span");
+    chip.className = "cb-chip";
+    chip.classList.add(...classes.length ? classes : ["cb-chip-skin"]);
+    chip.tabIndex = -1;
+    chip.dataset.value = item.value;
+    if (option.title)
+      chip.title = option.title;
+    const label = document.createElement("span");
+    label.className = "cb-chip-label";
+    const rendered = render.item?.(item, { combobox });
+    setContent(label, rendered ?? item.label);
+    chip.append(label);
+    if (removable) {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "cb-chip-remove";
+      remove.append(createRemoveIcon());
+      remove.setAttribute("aria-label", messages.remove?.(item.label, { combobox, source, input }) ?? `Remove ${item.label}`);
+      chip.append(remove);
+    }
+    return chip;
   }
 
   // src/results.js
-  function matchesItem(combobox, item, query, matcher = prepareFieldMatcher(query, combobox.options.match)) {
+  function contextOf(combobox) {
+    return {
+      combobox,
+      source: combobox.source,
+      input: combobox.input
+    };
+  }
+  function matchesItem(combobox, item, query, matcher) {
     if (!query)
       return true;
-    const input = combobox.input;
     if (typeof combobox.options.match === "function") {
-      return combobox.options.match(item, query, {
-        combobox,
-        source: combobox.source,
-        input
-      });
+      return combobox.options.match(item, query, contextOf(combobox));
     }
     const fields = Array.isArray(combobox.options.searchFields) ? combobox.options.searchFields : combobox.options.searchFields ? [combobox.options.searchFields] : [];
     const values = fields.map((field) => {
@@ -552,21 +753,19 @@
     return values.some((value) => matcher(value));
   }
   function shouldLoadRemote(combobox, query) {
-    const input = combobox.input;
-    if (typeof combobox.options.shouldLoad === "function" && !combobox.options.shouldLoad(query, { combobox, source: combobox.source, input })) {
+    if (typeof combobox.options.shouldLoad === "function" && !combobox.options.shouldLoad(query, contextOf(combobox))) {
       return false;
     }
     return typeof combobox.options.load === "function" && query.length >= Number(combobox.options.minChars || 0) && (query.length > 0 || combobox.options.loadOnEmpty);
   }
   function computeFilteredItems(combobox, items, query) {
-    const input = combobox.input;
     const matcher = prepareFieldMatcher(query, combobox.options.match);
     let visible = items.filter((item) => {
       if (combobox.isMultiple && item.selected && !combobox.options.toggleSelected)
         return false;
       return matchesItem(combobox, item, query, matcher);
     });
-    const context = { combobox, source: combobox.source, input };
+    const context = contextOf(combobox);
     if (typeof combobox.options.filter === "function") {
       visible = visible.filter((item) => combobox.options.filter(item, query, context));
     }
@@ -579,7 +778,7 @@
     return visible;
   }
   function visibleItemsFor(combobox) {
-    if (combobox.loading || combobox.loadError)
+    if (combobox.busy || combobox.loadError)
       return [];
     return combobox.options.maxOptions > 0 ? combobox.filteredItems.slice(0, combobox.options.maxOptions) : combobox.filteredItems;
   }
@@ -606,6 +805,49 @@
       data: { ...option.dataset }
     };
   }
+  function applyItemToOption(option, item) {
+    option.disabled = Boolean(item.disabled);
+    if (item.title)
+      option.title = item.title;
+    if (item.data)
+      Object.assign(option.dataset, item.data);
+    return option;
+  }
+  function datalistToItem(option, selectedValue) {
+    return {
+      value: option.value,
+      label: option.label || option.value,
+      disabled: option.disabled,
+      selected: selectedValue === option.value,
+      group: "",
+      option,
+      data: { ...option.dataset }
+    };
+  }
+  function groupFor(select, label, { groupNode = null, disabled = false } = {}) {
+    if (groupNode) {
+      if (groupNode.parentNode !== select)
+        select.append(groupNode);
+      return groupNode;
+    }
+    for (const child of select.children) {
+      if (child instanceof HTMLOptGroupElement && child.label === label)
+        return child;
+    }
+    const group = document.createElement("optgroup");
+    group.label = label;
+    if (disabled)
+      group.disabled = true;
+    select.append(group);
+    return group;
+  }
+  function appendGrouped(select, option, groupLabel, groupNode = null, disabled = false) {
+    if (!groupLabel) {
+      select.append(option);
+      return;
+    }
+    groupFor(select, groupLabel, { groupNode, disabled }).append(option);
+  }
   function readSourceItems(combobox) {
     const { source, isSelect, options, datalist } = combobox;
     if (isSelect) {
@@ -613,15 +855,7 @@
     }
     if (!datalist)
       return [];
-    return Array.from(datalist.options).map((option) => ({
-      value: option.value,
-      label: option.label || option.value,
-      disabled: option.disabled,
-      selected: source.value === option.value,
-      group: "",
-      option,
-      data: { ...option.dataset }
-    }));
+    return Array.from(datalist.options).map((option) => datalistToItem(option, source.value));
   }
   function findOptionByValue(combobox, value) {
     if (!combobox.isSelect)
@@ -680,53 +914,50 @@
       select.replaceChildren();
       const catalog = [...preservedItems, ...normalized];
       const groups = new Map;
-      const appendedGroups = new Set;
-      const appendOption = (option, groupLabel, groupNode = null) => {
-        if (groupLabel) {
-          let group = groupNode || groups.get(groupLabel);
-          if (!group) {
-            group = document.createElement("optgroup");
-            group.label = groupLabel;
-            if (groupDisabled.get(groupLabel))
-              group.disabled = true;
-          }
-          if (!groups.has(groupLabel))
-            groups.set(groupLabel, group);
-          if (!appendedGroups.has(group)) {
-            select.append(group);
-            appendedGroups.add(group);
-          }
-          group.append(option);
-        } else {
-          select.append(option);
+      const groupForCatalogue = (label, groupNode) => {
+        if (groupNode) {
+          if (groupNode.parentNode !== select)
+            select.append(groupNode);
+          if (!groups.has(label))
+            groups.set(label, groupNode);
+          return groupNode;
         }
+        let group = groups.get(label);
+        if (!group) {
+          group = document.createElement("optgroup");
+          group.label = label;
+          if (groupDisabled.get(label))
+            group.disabled = true;
+          select.append(group);
+          groups.set(label, group);
+        }
+        return group;
       };
       if (emptyOption && !isMultiple && !preservedSet.has(emptyOption))
-        appendOption(emptyOption, "");
+        select.append(emptyOption);
       for (const item of catalog) {
+        const groupLabel = item.group || "";
         if (item.option instanceof HTMLOptionElement) {
-          appendOption(item.option, item.group || "", item.groupNode || null);
+          const groupNode = item.groupNode ?? null;
+          if (groupLabel)
+            groupForCatalogue(groupLabel, groupNode).append(item.option);
+          else
+            select.append(item.option);
           continue;
         }
         if (!item.value && !options.allowEmptyOption)
           continue;
         const option = new Option(item.label, item.value, Boolean(item.selected), Boolean(item.selected));
-        option.disabled = Boolean(item.disabled);
-        if (item.title)
-          option.title = item.title;
-        if (item.data)
-          Object.assign(option.dataset, item.data);
-        appendOption(option, item.group || "");
+        applyItemToOption(option, item);
+        if (groupLabel)
+          groupForCatalogue(groupLabel, null).append(option);
+        else
+          select.append(option);
       }
-      combobox.selectionOrder = combobox.selectionOrder.filter((option) => preservedSet.has(option));
-      for (const option of select.selectedOptions) {
-        if (!combobox.selectionOrder.includes(option))
-          combobox.selectionOrder.push(option);
-      }
-      return;
+      return preservedSet;
     }
     if (!datalist)
-      return;
+      return null;
     datalist.replaceChildren();
     for (const item of normalized) {
       const option = document.createElement("option");
@@ -737,30 +968,16 @@
         Object.assign(option.dataset, item.data);
       datalist.append(option);
     }
+    return null;
   }
   function appendCatalogOption(combobox, item, { selected = false } = {}) {
     const source = selectSourceOf(combobox);
     const adopted = item.option instanceof HTMLOptionElement;
     const option = adopted ? item.option : new Option(item.label, item.value, false, selected);
-    if (!adopted) {
-      option.disabled = Boolean(item.disabled);
-      if (item.title)
-        option.title = item.title;
-      if (item.data)
-        Object.assign(option.dataset, item.data);
-    }
+    if (!adopted)
+      applyItemToOption(option, item);
     if (option.closest("select") !== source) {
-      if (item.group) {
-        let group = Array.from(source.children).find((node) => node instanceof HTMLOptGroupElement && node.label === item.group);
-        if (!group) {
-          group = document.createElement("optgroup");
-          group.label = item.group;
-          source.append(group);
-        }
-        group.append(option);
-      } else {
-        source.add(option);
-      }
+      appendGrouped(source, option, item.group || "");
     }
     if (selected && !option.selected)
       option.selected = true;
@@ -839,24 +1056,6 @@
       }, { once: true });
     });
   }
-  function setContent(element, content) {
-    element.replaceChildren();
-    if (content instanceof Node) {
-      element.append(content);
-    } else if (content !== null && content !== undefined) {
-      element.textContent = String(content);
-    }
-  }
-  function createRemoveIcon() {
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 20 20");
-    svg.setAttribute("aria-hidden", "true");
-    svg.setAttribute("focusable", "false");
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", "M4 4l12 12m0-12L4 16");
-    svg.append(path);
-    return svg;
-  }
   function captureAttributes(element, names) {
     const original = new Map(names.map((name) => [name, element.getAttribute(name)]));
     return {
@@ -899,7 +1098,6 @@
     static supported = supportsModernCombobox();
     #suppressReopen = false;
     #suppressInputEvent = false;
-    #resolvedCoordinateSpace = "viewport";
     #tokenQueue = Promise.resolve();
     #pendingCreation = null;
     #editEpoch = 0;
@@ -910,6 +1108,28 @@
     #boundLabelClicks = new WeakSet;
     #separatorKey = "";
     #splitTokens = prepareTokenSplitter([]);
+    #original;
+    #boundLabels = [];
+    #ownsInput = false;
+    #inputSnapshot = null;
+    #sourceSnapshot = null;
+    #loadController = null;
+    #sourceObserver = null;
+    #sourceSyncTimer = null;
+    #sourceSyncNeedsCatalogue = false;
+    #chipOptions = new WeakMap;
+    #picker = null;
+    #abortController = new AbortController;
+    #activeIndex = -1;
+    #filteredItems = [];
+    #results = null;
+    #selectionOrder = [];
+    #nextCursor = null;
+    #loading = false;
+    #creating = false;
+    #loadError = null;
+    #query = "";
+    #composing = false;
     static getDefaultMessages() {
       return getDefaultMessages();
     }
@@ -963,30 +1183,15 @@
       this.source = element;
       this.isSelect = element instanceof HTMLSelectElement;
       this.isMultiple = this.isSelect && element.multiple;
-      this.abortController = new AbortController;
-      this.loadController = null;
-      this.activeIndex = -1;
-      this.filteredItems = [];
-      this.results = null;
-      this.selectionOrder = this.isSelect ? Array.from(this.#selectSource().selectedOptions) : [];
-      this._chipOptions = new WeakMap;
-      this.nextCursor = null;
-      this.loading = false;
-      this.loadError = null;
-      this.query = "";
+      this.#selectionOrder = this.isSelect ? Array.from(this.#selectSource().selectedOptions) : [];
       this.id = ++uid;
       this.mode = options.mode === "fallback" || !Combobox.supported ? "fallback" : "enhanced";
-      this.composing = false;
-      this._sourceObserver = null;
-      this._sourceSyncTimer = null;
-      this._sourceSyncNeedsCatalogue = false;
-      this.explicitOptions = options;
       this.options = {
         ...DEFAULTS,
         chipClass: defaultChipClass,
         ...options,
         messages: {
-          ...DEFAULT_MESSAGES,
+          ...getDefaultMessages(),
           ...options.messages || {}
         },
         render: {
@@ -998,26 +1203,20 @@
       if (!["document", "viewport"].includes(this.options.coordinateSpace)) {
         this.options.coordinateSpace = "viewport";
       }
-      this.original = {
+      this.#original = {
         filterInputPlaceholder: null,
         inventedLabels: [],
         inputAccessible: null,
         optionMarkers: new WeakMap
       };
-      this.boundLabels = [];
-      this.ownsInput = false;
+      this.#boundLabels = [];
+      this.#ownsInput = false;
       this.fallbackControl = null;
       this.control = null;
       this.anchor = null;
-      this.stopAutoUpdate = null;
       this.input = null;
       this.chips = null;
       this.datalist = null;
-      this.inputSnapshot = null;
-      this.sourceSnapshot = null;
-      this.popover = null;
-      this.listbox = null;
-      this.status = null;
       if (this.mode === "fallback") {
         this.#initFallback();
       } else {
@@ -1027,14 +1226,21 @@
           this.input = view.input;
           this.chips = view.chips;
           this.datalist = view.datalist;
-          this.inputSnapshot = view.inputSnapshot;
-          this.sourceSnapshot = view.sourceSnapshot;
+          this.#inputSnapshot = view.inputSnapshot;
+          this.#sourceSnapshot = view.sourceSnapshot;
           const requestedAnchor = this.options.anchor;
           this.anchor = requestedAnchor instanceof HTMLElement ? requestedAnchor : view.control || view.input;
-          const picker = this.#createPicker();
-          this.popover = picker.popover;
-          this.listbox = picker.listbox;
-          this.status = picker.status;
+          this.#picker = new Picker({
+            anchor: this.anchor,
+            input: this.#inputEl(),
+            isMultiple: this.isMultiple,
+            id: this.id,
+            source: this.source
+          });
+          this.#inputEl().setAttribute("role", "combobox");
+          this.#inputEl().setAttribute("aria-autocomplete", "list");
+          this.#inputEl().setAttribute("aria-expanded", "false");
+          this.#inputEl().setAttribute("aria-controls", this.#picker.listbox.id);
           instances.set(element, this);
           this.#bind();
           this.refresh();
@@ -1083,30 +1289,29 @@
         const label = input.value.trim();
         if (!label || this.#isLocked())
           return;
-        const commit = this.#commitEpoch;
         const edit = this.#editEpoch;
         const value = input.value;
-        const option = await this.#create(label, { input, fallback: true });
+        const outcome = await this.#create(label, { input, fallback: true });
         if (!this.#alive() || this.#isLocked() || this.#resetPending || input.value !== value)
           return;
-        if (edit !== this.#editEpoch || this.#commitEpoch > commit + 1)
+        if (edit !== this.#editEpoch || !outcome || this.#commitEpoch !== outcome.commitEpoch)
           return;
-        if (option)
+        if (outcome.option)
           input.value = "";
         input.focus();
       };
       input.addEventListener("input", () => {
         this.#editEpoch++;
       }, {
-        signal: this.abortController.signal
+        signal: this.#abortController.signal
       });
-      button.addEventListener("click", add, { signal: this.abortController.signal });
+      button.addEventListener("click", add, { signal: this.#abortController.signal });
       input.addEventListener("keydown", (event) => {
         if (event.key === "Enter") {
           event.preventDefault();
           add();
         }
-      }, { signal: this.abortController.signal });
+      }, { signal: this.#abortController.signal });
       control.append(input, button);
       this.source.after(control);
       this.fallbackControl = control;
@@ -1184,26 +1389,26 @@
       if (input instanceof HTMLInputElement) {
         const inputSnapshot = captureAttributes(input, INPUT_ATTRS);
         const filterInputPlaceholder = document.createComment(`combobox-filter-input-${this.id}`);
-        this.original.filterInputPlaceholder = filterInputPlaceholder;
+        this.#original.filterInputPlaceholder = filterInputPlaceholder;
         input.before(filterInputPlaceholder);
         input.hidden = false;
         return { input, inputSnapshot };
       }
-      this.ownsInput = true;
+      this.#ownsInput = true;
       return { input: document.createElement("input"), inputSnapshot: null };
     }
     #copyAccessibleName(input) {
       const attributes = ["aria-labelledby", "aria-label", "aria-required", "aria-describedby"];
-      if (!this.original.inputAccessible) {
-        this.original.inputAccessible = new Map(attributes.map((attribute) => [attribute, input.getAttribute(attribute)]));
+      if (!this.#original.inputAccessible) {
+        this.#original.inputAccessible = new Map(attributes.map((attribute) => [attribute, input.getAttribute(attribute)]));
       } else {
-        for (const { label, id } of this.original.inventedLabels) {
+        for (const { label, id } of this.#original.inventedLabels) {
           if (label.id === id)
             label.removeAttribute("id");
         }
-        this.original.inventedLabels = [];
-        this.boundLabels = [];
-        for (const [attribute, value] of this.original.inputAccessible) {
+        this.#original.inventedLabels = [];
+        this.#boundLabels = [];
+        for (const [attribute, value] of this.#original.inputAccessible) {
           if (value === null)
             input.removeAttribute(attribute);
           else
@@ -1236,45 +1441,45 @@
       if (wrapped)
         labels.push(wrapped);
       const seen = new Set;
-      this.boundLabels = labels.filter((label) => {
+      this.#boundLabels = labels.filter((label) => {
         if (seen.has(label))
           return false;
         seen.add(label);
         return true;
       });
-      const labelIds = this.boundLabels.map((label, index) => {
+      const labelIds = this.#boundLabels.map((label, index) => {
         if (!label.id) {
           label.id = `combobox-label-${this.id}-${index}`;
-          this.original.inventedLabels.push({ label, id: label.id });
+          this.#original.inventedLabels.push({ label, id: label.id });
         }
         return label.id;
       });
       if (labelIds.length)
         input.setAttribute("aria-labelledby", labelIds.join(" "));
-      for (const label of this.boundLabels) {
+      for (const label of this.#boundLabels) {
         if (this.#boundLabelClicks.has(label))
           continue;
         this.#boundLabelClicks.add(label);
         label.addEventListener("click", (event) => {
           event.preventDefault();
           this.#inputEl().focus();
-        }, { signal: this.abortController.signal });
+        }, { signal: this.#abortController.signal });
       }
     }
     #sourceItems() {
       return readSourceItems(this);
     }
     #items() {
-      if (!this.results)
+      if (!this.#results)
         return this.#sourceItems();
       if (!this.isSelect)
-        return this.results;
+        return this.#results;
       const byValue = new Map;
       for (const option of this.#selectSource().options) {
         if (!byValue.has(option.value))
           byValue.set(option.value, option);
       }
-      return this.results.map((item) => {
+      return this.#results.map((item) => {
         const option = item.option || byValue.get(item.value) || null;
         return { ...item, selected: option?.selected ?? false, option };
       });
@@ -1285,17 +1490,68 @@
     get visibleItems() {
       return visibleItemsFor(this);
     }
+    get busy() {
+      return this.#loading || this.#creating;
+    }
+    get activeIndex() {
+      return this.#activeIndex;
+    }
+    get filteredItems() {
+      return this.#filteredItems;
+    }
+    get results() {
+      return this.#results;
+    }
+    get selectionOrder() {
+      return this.#selectionOrder;
+    }
+    get nextCursor() {
+      return this.#nextCursor;
+    }
+    get loading() {
+      return this.#loading;
+    }
+    get creating() {
+      return this.#creating;
+    }
+    get loadError() {
+      return this.#loadError;
+    }
+    get query() {
+      return this.#query;
+    }
+    get composing() {
+      return this.#composing;
+    }
+    get disposed() {
+      return this.#abortController.signal.aborted;
+    }
+    get signal() {
+      return this.#abortController.signal;
+    }
+    setSelectionOrder(order) {
+      this.#selectionOrder = order;
+    }
+    get popover() {
+      return this.#picker?.popover ?? null;
+    }
+    get listbox() {
+      return this.#picker?.listbox ?? null;
+    }
+    get status() {
+      return this.#picker?.status ?? null;
+    }
     setResults(items) {
-      this.results = Array.from(items || [], (item) => toItem(item, this.#fields())).filter((item) => item !== null);
+      this.#results = Array.from(items || [], (item) => toItem(item, this.#fields())).filter((item) => item !== null);
       return this;
     }
     clearResults() {
       this.#searchEpoch++;
-      this.loadController?.abort();
-      this.loading = false;
-      this.nextCursor = null;
-      this.results = null;
-      this.loadError = null;
+      this.#loadController?.abort();
+      this.#loading = false;
+      this.#nextCursor = null;
+      this.#results = null;
+      this.#loadError = null;
       return this;
     }
     #findOption(value) {
@@ -1309,7 +1565,9 @@
     }
     setOptions(items, { preserveSelected = this.isSelect } = {}) {
       const normalized = Array.from(items || [], (item) => toItem(item, this.#fields())).filter((item) => item !== null);
-      replaceCatalogue(this, normalized, { preserveSelected });
+      const preserved = replaceCatalogue(this, normalized, { preserveSelected });
+      if (preserved)
+        this.#reconcileSelectionOrder(preserved);
       this.clearResults();
       if (this.mode === "enhanced")
         this.refresh();
@@ -1322,13 +1580,13 @@
       return this;
     }
     #markEngineMutation() {
-      if (this._sourceSyncTimer) {
-        clearTimeout(this._sourceSyncTimer);
-        this._sourceSyncTimer = null;
+      if (this.#sourceSyncTimer) {
+        clearTimeout(this.#sourceSyncTimer);
+        this.#sourceSyncTimer = null;
       }
-      this._sourceSyncNeedsCatalogue = false;
-      this._sourceObserver?.disconnect();
-      this._sourceObserver = null;
+      this.#sourceSyncNeedsCatalogue = false;
+      this.#sourceObserver?.disconnect();
+      this.#sourceObserver = null;
       queueMicrotask(() => {
         if (instances.get(this.source) === this && this.options.observeSource && this.mode === "enhanced") {
           this.#watchSource();
@@ -1336,7 +1594,7 @@
       });
     }
     #watchSource() {
-      if (!this.options.observeSource || this._sourceObserver)
+      if (!this.options.observeSource || this.#sourceObserver)
         return;
       const config = this.isSelect ? {
         childList: true,
@@ -1356,108 +1614,42 @@
         attributes: true,
         attributeFilter: ["value", "disabled", "label"]
       };
-      this._sourceObserver = new MutationObserver((records) => {
+      this.#sourceObserver = new MutationObserver((records) => {
         const accessibleOnly = records.every((record) => record.type === "attributes" && record.target === this.source && ["aria-label", "aria-labelledby", "aria-describedby"].includes(record.attributeName || ""));
         this.#scheduleSourceSync({ catalogue: !accessibleOnly });
       });
       const target = this.isSelect ? this.source : this.datalist;
       if (target)
-        this._sourceObserver.observe(target, config);
+        this.#sourceObserver.observe(target, config);
       if (this.isSelect) {
         for (let fieldset = this.source.parentElement?.closest("fieldset");fieldset; ) {
-          this._sourceObserver.observe(fieldset, { attributes: true, attributeFilter: ["disabled"] });
+          this.#sourceObserver.observe(fieldset, { attributes: true, attributeFilter: ["disabled"] });
           fieldset = fieldset.parentElement?.closest("fieldset") ?? null;
         }
       }
     }
     #scheduleSourceSync({ catalogue = true } = {}) {
       if (catalogue)
-        this._sourceSyncNeedsCatalogue = true;
-      if (this._sourceSyncTimer)
-        clearTimeout(this._sourceSyncTimer);
-      this._sourceSyncTimer = setTimeout(() => {
-        this._sourceSyncTimer = null;
+        this.#sourceSyncNeedsCatalogue = true;
+      if (this.#sourceSyncTimer)
+        clearTimeout(this.#sourceSyncTimer);
+      this.#sourceSyncTimer = setTimeout(() => {
+        this.#sourceSyncTimer = null;
         if (instances.get(this.source) !== this)
           return;
-        const syncCatalogue = this._sourceSyncNeedsCatalogue;
-        this._sourceSyncNeedsCatalogue = false;
+        const syncCatalogue = this.#sourceSyncNeedsCatalogue;
+        this.#sourceSyncNeedsCatalogue = false;
         if (syncCatalogue)
           this.sync();
         else
           this.refresh();
       }, 50);
     }
-    #createPicker() {
-      const popover = document.createElement("div");
-      popover.className = "cb-popover";
-      popover.popover = "manual";
-      const listbox = document.createElement("div");
-      listbox.className = "cb-listbox";
-      listbox.role = "listbox";
-      listbox.id = `combobox-listbox-${this.id}`;
-      if (this.isMultiple)
-        listbox.setAttribute("aria-multiselectable", "true");
-      const status = document.createElement("div");
-      status.className = "cb-status";
-      status.setAttribute("role", "status");
-      status.setAttribute("aria-live", "polite");
-      popover.append(listbox, status);
-      const dialog = this.source.closest("dialog");
-      (dialog || document.body).append(popover);
-      const typography = getComputedStyle(this.#inputEl());
-      for (const property of [
-        "font-family",
-        "font-size",
-        "font-style",
-        "font-weight",
-        "font-stretch",
-        "font-variant",
-        "font-feature-settings",
-        "font-variation-settings",
-        "font-kerning",
-        "font-optical-sizing",
-        "line-height",
-        "letter-spacing"
-      ]) {
-        popover.style.setProperty(property, typography.getPropertyValue(property));
-      }
-      this.#inputEl().setAttribute("role", "combobox");
-      this.#inputEl().setAttribute("aria-autocomplete", "list");
-      this.#inputEl().setAttribute("aria-expanded", "false");
-      this.#inputEl().setAttribute("aria-controls", listbox.id);
-      return { popover, listbox, status };
-    }
     #anchorEl() {
       return this.anchor || this.control || this.#inputEl();
     }
-    #resolvePositionMode() {
-      if (this.options.coordinateSpace === "document") {
-        return { space: "document", position: "absolute" };
-      }
-      return { space: "viewport", position: "fixed" };
-    }
-    #positionPicker() {
-      const anchor = this.#anchorEl();
-      const popover = this.#popoverEl();
-      const width = anchor.getBoundingClientRect().width;
-      popover.style.inlineSize = `${width}px`;
-      return reposition(anchor, popover, {
-        placement: "bottom-start",
-        distance: 4,
-        flip: true,
-        shift: true,
-        coordinateSpace: this.#resolvedCoordinateSpace
-      });
-    }
-    #startAutoUpdate() {
-      this.stopAutoUpdate?.();
-      const anchor = this.#anchorEl();
-      this.stopAutoUpdate = autoUpdate(anchor, this.#popoverEl(), () => {
-        this.#positionPicker();
-      });
-    }
     #bind() {
-      const signal = this.abortController.signal;
+      const signal = this.#abortController.signal;
       const input = this.#inputEl();
       for (const type of ["focus", "input", "compositionstart", "compositionend", "keydown", "blur"]) {
         input.addEventListener(type, this, { signal });
@@ -1491,14 +1683,10 @@
           this.#closeEpoch++;
           if (openCombobox === this)
             openCombobox = null;
-          this.stopAutoUpdate?.();
-          this.stopAutoUpdate = null;
+          this.#picker?.stop();
           this.#setActive(-1);
           if (this.isSelect && !this.isMultiple)
             this.#syncSingleLabel();
-        } else {
-          this.#positionPicker();
-          this.#startAutoUpdate();
         }
       }, { signal });
       if (this.isSelect) {
@@ -1575,10 +1763,10 @@
           if (event.defaultPrevented)
             return;
           if (this.isSelect) {
-            this.selectionOrder = Array.from(this.#selectSource().selectedOptions);
+            this.#selectionOrder = Array.from(this.#selectSource().selectedOptions);
             this.#inputEl().value = "";
           }
-          this.query = this.isSelect ? "" : this.source.value;
+          this.#query = this.isSelect ? "" : this.source.value;
           this.refresh();
           this.#resetPending = false;
         });
@@ -1620,10 +1808,10 @@
           return;
         }
         case "compositionstart":
-          this.composing = true;
+          this.#composing = true;
           return;
         case "compositionend":
-          this.composing = false;
+          this.#composing = false;
           return;
         case "keydown":
           return this.#onInputKeyDown(event);
@@ -1659,10 +1847,36 @@
           return;
         }
         const item = this.visibleItems[Number(option.dataset.index)];
-        if (item && !this.#toggleSelected(item)) {
-          this.#selectItem(item, { keepQuery: this.isMultiple && this.options.toggleSelected });
-        }
+        if (item)
+          this.#activateItem(item);
       }
+    }
+    #activateItem(item) {
+      if (this.#toggleSelected(item))
+        return;
+      this.#selectItem(item, { keepQuery: this.isMultiple && this.options.toggleSelected });
+    }
+    #claimTokenCommit(event) {
+      if (!this.isMultiple || !this.#separatorsActive())
+        return false;
+      const tokenCommit = this.#resolveTokenCommit();
+      if (!tokenCommit)
+        return false;
+      event.preventDefault();
+      this.#commitEnterTokens(tokenCommit);
+      return true;
+    }
+    #activateCurrent() {
+      const active = this.visibleItems[this.#activeIndex];
+      if (active) {
+        this.#activateItem(active);
+        return true;
+      }
+      const label = this.#inputEl().value;
+      if (!this.#mayConsume(label))
+        return false;
+      this.#create(label.trim(), { input: this.#inputEl() });
+      return true;
     }
     #focusInputWithoutReopen() {
       this.#suppressReopen = true;
@@ -1683,7 +1897,7 @@
         const chip = remove.closest(".cb-chip");
         if (!chip)
           return;
-        const option = this._chipOptions.get(chip);
+        const option = this.#chipOptions.get(chip);
         this.remove(option ?? chip.dataset.value ?? "").then((removed) => {
           if (removed)
             this.#focusInputWithoutReopen();
@@ -1694,7 +1908,7 @@
         const chip = target.closest(".cb-chip");
         if (!chip)
           return;
-        const option = this._chipOptions.get(chip);
+        const option = this.#chipOptions.get(chip);
         const item = option ? this.getSelectedItems().find((entry) => entry.option === option) || optionToItem(option) : { value: chip.dataset.value ?? "", label: chip.dataset.value ?? "" };
         this.#onChipKeyDown(event, item);
       }
@@ -1708,7 +1922,7 @@
         if (stillInside)
           return;
         if (this.isOpen() || this.options.createOnBlur) {
-          if (this.isSelect && this.isMultiple && this.options.createOnBlur && !this.composing && !this.#isLocked()) {
+          if (this.isSelect && this.isMultiple && this.options.createOnBlur && !this.#composing && !this.#isLocked()) {
             const value = this.#inputEl().value;
             const edit = this.#editEpoch;
             this.#suppressReopen = true;
@@ -1739,7 +1953,7 @@
       });
     }
     #onInputKeyDown(event) {
-      if (event.isComposing || this.composing)
+      if (event.isComposing || this.#composing)
         return;
       if (this.#isLocked()) {
         if ((event.key === "Escape" || event.key === "Tab") && this.isOpen()) {
@@ -1770,57 +1984,26 @@
         if (!this.isOpen())
           this.search(this.#inputEl().value, { show: true, reason: "keyboard" });
         const down = event.key === "PageDown";
-        const base = this.activeIndex < 0 ? down ? -1 : 0 : this.activeIndex;
+        const base = this.#activeIndex < 0 ? down ? -1 : 0 : this.#activeIndex;
         const distance = base + (down ? this.#pageSize() : -this.#pageSize());
         this.#setActive(this.#nearestSelectable(distance, down ? 1 : -1));
         return;
       }
       if (event.key === "Enter" && this.isOpen()) {
-        if (this.isMultiple && this.#separatorsActive()) {
-          const tokenCommit = this.#resolveTokenCommit();
-          if (tokenCommit) {
-            event.preventDefault();
-            this.#commitEnterTokens(tokenCommit);
-            return;
-          }
-        }
-        const active = this.visibleItems[this.activeIndex];
-        if (active) {
+        if (this.#claimTokenCommit(event))
+          return;
+        if (this.#activateCurrent())
           event.preventDefault();
-          if (!this.#toggleSelected(active)) {
-            this.#selectItem(active, { keepQuery: this.isMultiple && this.options.toggleSelected });
-          }
-        } else if (this.#mayConsume(this.#inputEl().value)) {
-          event.preventDefault();
-          this.#create(this.#inputEl().value.trim(), { input: this.#inputEl() });
-        }
         return;
       }
       if (event.key === "Tab" && this.isOpen()) {
         if (this.options.tabSelect) {
-          if (this.isMultiple && this.#separatorsActive()) {
-            const tokenCommit = this.#resolveTokenCommit();
-            if (tokenCommit) {
-              event.preventDefault();
-              this.#commitEnterTokens(tokenCommit);
-              return;
-            }
-          }
-          const active = this.visibleItems[this.activeIndex];
-          if (active) {
+          if (this.#claimTokenCommit(event))
+            return;
+          if (this.#activateCurrent()) {
             event.preventDefault();
-            if (!this.#toggleSelected(active)) {
-              this.#selectItem(active, { keepQuery: this.isMultiple && this.options.toggleSelected });
-            }
             return;
           }
-          if (this.#mayConsume(this.#inputEl().value)) {
-            event.preventDefault();
-            this.#create(this.#inputEl().value.trim(), { input: this.#inputEl() });
-            return;
-          }
-          this.hide();
-          return;
         }
         this.hide();
         return;
@@ -1851,32 +2034,34 @@
       if (this.mode !== "enhanced" || !this.#alive())
         return;
       const searchEpoch = ++this.#searchEpoch;
-      this.query = String(query ?? "");
+      this.#query = String(query ?? "");
       const closeEpoch = this.#closeEpoch;
       const canShow = () => show && closeEpoch === this.#closeEpoch && !this.#resetPending;
-      this.loadController?.abort();
-      this.loading = false;
+      this.#loadController?.abort();
+      this.#loading = false;
       const before = emit(this.#inputEl(), "beforefilter", {
-        query: this.query,
+        query: this.#query,
         combobox: this,
         source: this.source,
         reason
       }, { cancelable: true });
       if (before.defaultPrevented || !this.#alive() || this.#resetPending)
         return;
-      if (this.#shouldLoad(this.query)) {
-        await this.#load(this.query, { debounce: reason === "input", show: canShow });
+      if (searchEpoch !== this.#searchEpoch)
+        return;
+      if (this.#shouldLoad(this.#query)) {
+        await this.#load(this.#query, { debounce: reason === "input", show: canShow });
         if (!this.#alive() || searchEpoch !== this.#searchEpoch || this.#resetPending)
           return;
       } else {
         if (typeof this.options.load === "function")
           this.clearResults();
       }
-      this.#applyFilter(this.query);
+      this.#applyFilter(this.#query);
       emit(this.#inputEl(), "filter", {
-        query: this.query,
+        query: this.#query,
         combobox: this,
-        items: this.filteredItems,
+        items: this.#filteredItems,
         source: this.source
       });
       if (canShow())
@@ -1885,7 +2070,7 @@
     setQuery(value, { show = true, reason = "api" } = {}) {
       const query = String(value ?? "");
       if (this.mode === "fallback") {
-        this.query = query;
+        this.#query = query;
         if (!this.isSelect)
           this.source.value = query;
         return Promise.resolve();
@@ -1899,12 +2084,12 @@
     applyFilter(query = "", { show = false } = {}) {
       if (this.mode !== "enhanced" || !this.#alive())
         return this;
-      this.query = String(query ?? "");
-      this.#applyFilter(this.query);
+      this.#query = String(query ?? "");
+      this.#applyFilter(this.#query);
       emit(this.#inputEl(), "filter", {
-        query: this.query,
+        query: this.#query,
         combobox: this,
-        items: this.filteredItems,
+        items: this.#filteredItems,
         source: this.source,
         manual: true
       });
@@ -1919,12 +2104,12 @@
       if (!this.#alive())
         return false;
       if (!append)
-        this.nextCursor = null;
-      this.loadController?.abort();
-      this.loadController = new AbortController;
-      const signal = this.loadController.signal;
-      this.loading = false;
-      this.loadError = null;
+        this.#nextCursor = null;
+      this.#loadController?.abort();
+      this.#loadController = new AbortController;
+      const signal = this.#loadController.signal;
+      this.#loading = false;
+      this.#loadError = null;
       if (debounce && Number(this.options.debounce) > 0) {
         try {
           await wait(Number(this.options.debounce), signal);
@@ -1940,7 +2125,7 @@
       }, { cancelable: true });
       if (before.defaultPrevented || signal.aborted || !this.#alive() || this.#resetPending)
         return false;
-      this.loading = true;
+      this.#loading = true;
       this.#renderLoading();
       if (show())
         this.show();
@@ -1956,10 +2141,10 @@
           return false;
         const items = Array.isArray(result) ? result : result?.items;
         if (items) {
-          const merged = append && this.results ? [...this.results, ...items] : items;
+          const merged = append && this.#results ? [...this.#results, ...items] : items;
           this.setResults(merged);
         }
-        this.nextCursor = Array.isArray(result) ? null : result?.cursor ?? null;
+        this.#nextCursor = Array.isArray(result) ? null : result?.cursor ?? null;
         emit(this.source, "combobox:load", {
           query,
           combobox: this,
@@ -1970,7 +2155,7 @@
         const caught = error;
         if (signal.aborted || !this.#alive() || this.#resetPending || caught?.name === "AbortError")
           return false;
-        this.loadError = caught;
+        this.#loadError = caught;
         emit(this.source, "combobox:loaderror", {
           query,
           combobox: this,
@@ -1979,12 +2164,12 @@
         return false;
       } finally {
         if (!signal.aborted)
-          this.loading = false;
+          this.#loading = false;
       }
     }
     #writeFilteredMarker(option, filtered) {
-      if (!this.original.optionMarkers.has(option)) {
-        this.original.optionMarkers.set(option, {
+      if (!this.#original.optionMarkers.has(option)) {
+        this.#original.optionMarkers.set(option, {
           filtered: option.getAttribute("data-filtered")
         });
       }
@@ -1994,7 +2179,7 @@
     #applyFilter(query) {
       const items = this.#items();
       const visible = computeFilteredItems(this, items, query);
-      this.filteredItems = visible;
+      this.#filteredItems = visible;
       const visibleOptions = new Set(visible.map((item) => item.option));
       for (const item of items) {
         if (!item.option)
@@ -2008,12 +2193,15 @@
       const value = String(label ?? "").trim();
       if (!this.isSelect || !this.options.create || !value)
         return false;
-      if (this.options.maxItems > 0 && this.isMultiple && this.#selectSource().selectedOptions.length >= this.options.maxItems)
+      if (this.#isAtMaxItems())
         return false;
       if (typeof this.options.createFilter === "function") {
         return this.options.createFilter(value, { combobox: this, source: this.source, input }) !== false;
       }
       return true;
+    }
+    #isAtMaxItems() {
+      return this.options.maxItems > 0 && this.isSelect && this.isMultiple && this.#selectSource().selectedOptions.length >= this.options.maxItems;
     }
     #mayConsume(label) {
       const value = String(label ?? "").trim();
@@ -2027,11 +2215,11 @@
     #renderList() {
       this.#listEl().replaceChildren();
       this.#statusEl().textContent = "";
-      if (this.loading) {
+      if (this.busy) {
         this.#renderLoading();
         return;
       }
-      if (this.loadError) {
+      if (this.#loadError) {
         this.#renderError();
         return;
       }
@@ -2040,16 +2228,13 @@
       for (const [index, item] of this.visibleItems.entries()) {
         if (item.group) {
           if (!currentGroup || item.group !== currentGroupName) {
-            currentGroup = document.createElement("div");
-            currentGroup.className = "cb-option-group";
-            currentGroup.role = "group";
-            const group = document.createElement("div");
-            group.className = "cb-group";
-            group.id = `combobox-group-${this.id}-${index}`;
-            group.setAttribute("role", "presentation");
-            setContent(group, this.options.render.group?.(item.group, { combobox: this }) ?? item.group);
-            currentGroup.setAttribute("aria-labelledby", group.id);
-            currentGroup.append(group);
+            currentGroup = createGroupHeader({
+              group: item.group,
+              index,
+              id: this.id,
+              render: this.options.render,
+              combobox: this
+            });
             this.#listEl().append(currentGroup);
             currentGroupName = item.group;
           }
@@ -2057,52 +2242,29 @@
           currentGroup = null;
           currentGroupName = null;
         }
-        const option = document.createElement("div");
-        option.className = "cb-option";
-        option.id = `combobox-option-${this.id}-${index}`;
-        option.role = "option";
-        option.tabIndex = -1;
-        option.dataset.index = String(index);
-        option.setAttribute("aria-selected", String(Boolean(item.selected)));
-        if (item.option?.title || item.title)
-          option.title = item.option?.title ?? item.title ?? "";
-        if (item.disabled) {
-          option.setAttribute("aria-disabled", "true");
-        }
-        const rendered = this.options.render.option?.(item, {
-          query: this.query,
-          selected: item.selected,
+        const option = createOptionRow({
+          item,
+          index,
+          id: this.id,
+          query: this.#query,
+          render: this.options.render,
           combobox: this
         });
-        const label = document.createElement("span");
-        label.className = "cb-option-label";
-        setContent(label, rendered ?? item.label);
-        option.append(label);
         (currentGroup || this.#listEl()).append(option);
       }
-      if (!this.filteredItems.length) {
+      if (!this.#filteredItems.length) {
         if (this.#canCreate(this.#inputEl().value, this.#inputEl())) {
-          const create = document.createElement("div");
-          create.className = "cb-option cb-create";
-          create.tabIndex = -1;
-          create.role = "option";
-          const query = this.#inputEl().value.trim();
-          const rendered = this.options.render.create?.(query, { combobox: this });
-          const createLabel = document.createElement("span");
-          createLabel.className = "cb-option-label";
-          setContent(createLabel, rendered ?? this.options.messages.create?.(query, {
+          this.#listEl().append(createCreateRow({
+            query: this.#inputEl().value.trim(),
+            render: this.options.render,
+            messages: this.options.messages,
             combobox: this,
             source: this.source,
             input: this.#inputEl()
-          }) ?? query);
-          create.append(createLabel);
-          this.#listEl().append(create);
+          }));
         } else {
-          const empty = document.createElement("div");
-          empty.className = "cb-empty";
-          const rendered = this.options.render.noResults?.(this.query, { combobox: this });
-          setContent(empty, rendered ?? this.options.messages.noResults);
-          this.#listEl().append(empty);
+          const rendered = this.options.render.noResults?.(this.#query, { combobox: this });
+          this.#listEl().append(createStatusRow({ content: rendered ?? this.options.messages.noResults }));
           this.#statusEl().textContent = this.options.messages.noResults ?? "";
         }
       }
@@ -2110,21 +2272,15 @@
     #renderLoading() {
       this.#listEl().replaceChildren();
       this.#setActive(-1);
-      const loading = document.createElement("div");
-      loading.className = "cb-empty cb-loading";
-      const rendered = this.options.render.loading?.(this.query, { combobox: this });
-      setContent(loading, rendered ?? this.options.messages.loading);
-      this.#listEl().append(loading);
+      const rendered = this.options.render.loading?.(this.#query, { combobox: this });
+      this.#listEl().append(createStatusRow({ modifier: "cb-loading", content: rendered ?? this.options.messages.loading }));
       this.#statusEl().textContent = this.options.messages.loading ?? "";
     }
     #renderError() {
       this.#listEl().replaceChildren();
       this.#setActive(-1);
-      const error = document.createElement("div");
-      error.className = "cb-empty cb-error";
-      const rendered = this.options.render.error?.(this.query, { error: this.loadError, combobox: this });
-      setContent(error, rendered ?? this.options.messages.loadError);
-      this.#listEl().append(error);
+      const rendered = this.options.render.error?.(this.#query, { error: this.#loadError, combobox: this });
+      this.#listEl().append(createStatusRow({ modifier: "cb-error", content: rendered ?? this.options.messages.loadError }));
       this.#statusEl().textContent = this.options.messages.loadError ?? "";
     }
     #renderChips() {
@@ -2138,31 +2294,18 @@
         if (!option.value && (!this.options.allowEmptyOption || placeholder))
           continue;
         const item = optionToItem(option);
-        const chip = document.createElement("span");
-        chip.className = "cb-chip";
-        chip.classList.add(...classes.length ? classes : ["cb-chip-skin"]);
-        chip.tabIndex = -1;
-        chip.dataset.value = item.value;
-        this._chipOptions.set(chip, option);
-        if (option.title)
-          chip.title = option.title;
-        const label = document.createElement("span");
-        label.className = "cb-chip-label";
-        const rendered = this.options.render.item?.(item, { combobox: this });
-        setContent(label, rendered ?? item.label);
-        chip.append(label);
-        if (!isOptionDisabled(option) && !this.#isLocked()) {
-          const remove = document.createElement("button");
-          remove.type = "button";
-          remove.className = "cb-chip-remove";
-          remove.append(createRemoveIcon());
-          remove.setAttribute("aria-label", this.options.messages.remove?.(item.label, {
-            combobox: this,
-            source: this.source,
-            input: this.#inputEl()
-          }) ?? `Remove ${item.label}`);
-          chip.append(remove);
-        }
+        const chip = createChip({
+          item,
+          option,
+          classes,
+          removable: !isOptionDisabled(option) && !this.#isLocked(),
+          render: this.options.render,
+          messages: this.options.messages,
+          combobox: this,
+          source: this.source,
+          input: this.#inputEl()
+        });
+        this.#chipOptions.set(chip, option);
         chips.append(chip);
       }
     }
@@ -2170,16 +2313,33 @@
       const selected = Array.from(this.#selectSource().selectedOptions);
       if (this.options.selectionOrder !== "selected" || this.mode !== "enhanced")
         return selected;
-      return reconcileSelected(selected, this.selectionOrder);
+      return reconcileSelected(selected, this.#selectionOrder);
     }
     #rememberSelection(option) {
-      if (!this.selectionOrder.includes(option))
-        this.selectionOrder.push(option);
+      if (!this.#selectionOrder.includes(option))
+        this.#selectionOrder.push(option);
+    }
+    #reconcileSelectionOrder(preserved) {
+      const kept = new Set;
+      const order = [];
+      for (const option of this.#selectionOrder) {
+        if (!preserved.has(option))
+          continue;
+        order.push(option);
+        kept.add(option);
+      }
+      for (const option of this.#selectSource().selectedOptions) {
+        if (kept.has(option))
+          continue;
+        order.push(option);
+        kept.add(option);
+      }
+      this.#selectionOrder = order;
     }
     #forgetSelection(option) {
-      const index = this.selectionOrder.indexOf(option);
+      const index = this.#selectionOrder.indexOf(option);
       if (index >= 0)
-        this.selectionOrder.splice(index, 1);
+        this.#selectionOrder.splice(index, 1);
     }
     #onChipKeyDown(event, item) {
       const chips = Array.from(this.#chipsEl()?.querySelectorAll(".cb-chip") || []);
@@ -2236,7 +2396,7 @@
       if (!this.move(identity, target))
         return;
       const chips = Array.from(this.#chipsEl()?.querySelectorAll(".cb-chip") || []);
-      const chip = item.option ? chips.find((candidate) => this._chipOptions.get(candidate) === item.option) : chips.find((candidate) => candidate.dataset.value === item.value);
+      const chip = item.option ? chips.find((candidate) => this.#chipOptions.get(candidate) === item.option) : chips.find((candidate) => candidate.dataset.value === item.value);
       chip?.focus();
       this.#statusEl().textContent = this.options.messages.position?.(item.label, chips.indexOf(chip) + 1, chips.length, { combobox: this, source: this.source, input: this.#inputEl() }) ?? "";
     }
@@ -2244,7 +2404,7 @@
       const visible = this.visibleItems;
       if (!visible.length)
         return;
-      let next = this.activeIndex < 0 ? delta > 0 ? -1 : 0 : this.activeIndex;
+      let next = this.#activeIndex < 0 ? delta > 0 ? -1 : 0 : this.#activeIndex;
       for (let checked = 0;checked < visible.length; checked++) {
         next = (next + delta + visible.length) % visible.length;
         if (!visible[next].disabled) {
@@ -2286,7 +2446,7 @@
       const visible = this.visibleItems;
       if (index >= visible.length)
         index = -1;
-      this.activeIndex = index;
+      this.#activeIndex = index;
       const previous = this.#listEl().querySelector(".cb-option[data-active]");
       const next = index >= 0 ? this.#listEl().querySelector(`.cb-option[data-index="${index}"]`) : null;
       if (previous !== next) {
@@ -2319,7 +2479,7 @@
     #positionSnapshot(item) {
       const option = item?.option instanceof HTMLOptionElement ? item.option : null;
       const at = option ? this.visibleItems.findIndex((entry) => entry.option === option) : -1;
-      return { option, index: at >= 0 ? at : this.activeIndex, scrollTop: this.#listEl().scrollTop };
+      return { option, index: at >= 0 ? at : this.#activeIndex, scrollTop: this.#listEl().scrollTop };
     }
     #toggleSelected(item) {
       if (!this.isMultiple || !this.options.toggleSelected)
@@ -2357,9 +2517,8 @@
             this.hide();
           return false;
         }
-        if (this.isMultiple && this.options.maxItems > 0 && this.#selectSource().selectedOptions.length >= this.options.maxItems) {
+        if (this.#isAtMaxItems())
           return false;
-        }
         if (option)
           item = { ...item, option, selected: true };
       } else if (this.source.value === item.value) {
@@ -2369,7 +2528,7 @@
       return this.#commitItemSelection(option, item, { keepQuery });
     }
     #alive() {
-      return instances.get(this.source) === this && !this.abortController.signal.aborted;
+      return instances.get(this.source) === this && !this.#abortController.signal.aborted;
     }
     #isReadonly() {
       if (!this.isSelect)
@@ -2379,21 +2538,39 @@
     #isLocked() {
       return this.#isReadonly() || this.source.matches(":disabled");
     }
+    #captureAuthority() {
+      const commit = this.#commitEpoch;
+      return () => this.#alive() && !this.#resetPending && this.#commitEpoch === commit;
+    }
     #commitItemSelection(option, item, { keepQuery = false } = {}) {
       if (this.isSelect && option)
         item = { ...item, option, selected: true };
+      const stillCurrent = this.#captureAuthority();
       const before = emit(this.source, "combobox:beforeselect", {
         combobox: this,
         item
       }, { cancelable: true });
-      if (before.defaultPrevented)
-        return false;
-      if (!this.#alive())
-        return false;
+      if (before.defaultPrevented) {
+        return { committed: false, blockedBy: "vetoed", commitEpoch: this.#commitEpoch };
+      }
+      if (!this.#alive()) {
+        return { committed: false, blockedBy: "disposed", commitEpoch: this.#commitEpoch };
+      }
+      if (!stillCurrent()) {
+        return { committed: false, blockedBy: "superseded", commitEpoch: this.#commitEpoch };
+      }
+      if (this.isSelect && option && (option.closest("select") !== this.#selectSource() || isOptionDisabled(option))) {
+        return { committed: false, blockedBy: "ineligible", commitEpoch: this.#commitEpoch };
+      }
+      if (this.#isAtMaxItems()) {
+        return { committed: false, blockedBy: "capped", commitEpoch: this.#commitEpoch };
+      }
+      let commitEpoch = this.#commitEpoch;
       if (this.isSelect) {
         if (!option) {
-          if (!item.value && !this.options.allowEmptyOption)
-            return false;
+          if (!item.value && !this.options.allowEmptyOption) {
+            return { committed: false, blockedBy: "vetoed", commitEpoch };
+          }
           option = this.addOption(item);
         }
         const selectOption = option;
@@ -2401,14 +2578,14 @@
         if (this.mode === "fallback") {
           selectOption.selected = true;
           this.#rememberSelection(selectOption);
-          this.#commit();
+          commitEpoch = this.#commit();
         } else if (this.isMultiple) {
           const snapshot = keepQuery ? this.#positionSnapshot(item) : null;
           selectOption.selected = true;
           this.#rememberSelection(selectOption);
           if (!keepQuery)
             this.#inputEl().value = "";
-          this.#commit();
+          commitEpoch = this.#commit();
           if (this.#suppressReopen) {
             if (snapshot)
               this.#restorePosition(snapshot);
@@ -2420,32 +2597,31 @@
             this.search("", { show: true, reason: "select" });
         } else {
           selectOption.selected = true;
-          this.selectionOrder = [selectOption];
+          this.#selectionOrder = [selectOption];
           this.#inputEl().value = item.label;
-          this.#commit();
+          commitEpoch = this.#commit();
           if (this.#closeOnSelect())
             this.hide();
         }
       } else {
         this.source.value = item.value;
-        this.#dispatchNativeValueEvents();
+        commitEpoch = this.#dispatchNativeValueEvents();
         this.hide();
         this.refresh();
       }
       if (!this.#alive())
-        return true;
+        return { committed: true, commitEpoch };
       emit(this.source, "combobox:select", { combobox: this, item });
       if (!this.#alive())
-        return true;
+        return { committed: true, commitEpoch };
       this.#markEngineMutation();
-      return true;
+      return { committed: true, commitEpoch };
     }
     async#create(label, { input = this.#inputEl(), token = false, fallback = false } = {}) {
       const term = String(label ?? "").trim();
       if (!term)
         return null;
       const edit = this.#editEpoch;
-      const commit = this.#commitEpoch;
       const value = input.value;
       const isCurrent = this.#creationIntent(input, { token });
       const result = await this.#serializeCreation(async () => {
@@ -2456,43 +2632,61 @@
           if (existing.disabled)
             return null;
           if (existing.option?.selected) {
-            return { option: existing.option, item: existing, committed: false, idempotent: true };
+            return {
+              kind: "idempotent",
+              option: existing.option,
+              item: existing,
+              commitEpoch: this.#commitEpoch
+            };
           }
           if (!token && !this.#canCreate(term, input))
             return null;
-          if (!this.#selectItem(existing, { keepQuery: token }))
+          const selection = this.#selectItem(existing, { keepQuery: token });
+          if (selection === false || !selection.committed)
             return null;
-          return { option: existing.option ?? null, item: existing, committed: true };
+          return {
+            kind: "selected",
+            option: existing.option ?? null,
+            item: existing,
+            commitEpoch: selection.commitEpoch
+          };
         }
         if (!this.#canCreate(term, input))
           return null;
-        const item = await this.#runCreation(term, input, { token, fallback });
-        return item ? { option: item.option, item, committed: true, created: true } : null;
+        const created = await this.#runCreation(term, input, { token, fallback });
+        if (!created)
+          return null;
+        return {
+          kind: "created",
+          option: created.item.option,
+          item: created.item,
+          commitEpoch: created.commitEpoch
+        };
       });
       if (!result)
         return null;
       if (token || fallback)
-        return result.option;
-      if (!result.created && !result.idempotent)
-        return result.option;
+        return result;
+      if (result.kind === "selected")
+        return result;
       if (!this.#alive() || this.#isLocked() || this.#resetPending)
-        return result.option;
+        return result;
       if (this.#editEpoch !== edit)
-        return result.option;
-      if (this.#commitEpoch !== commit + (result.committed ? 1 : 0))
-        return result.option;
-      const expected = result.committed ? this.isMultiple ? "" : result.item.label : value;
+        return result;
+      if (this.#commitEpoch !== result.commitEpoch)
+        return result;
+      const expected = result.kind === "created" ? this.isMultiple ? "" : result.item.label : value;
       if (input.value !== expected)
-        return result.option;
+        return result;
       input.value = "";
-      if (result.idempotent) {
+      if (result.kind === "idempotent") {
         if (!this.#suppressReopen) {
           if (this.isMultiple)
             this.refresh();
           else
             this.hide();
         }
-        return result.option;
+        return result;
       }
       if (this.isMultiple) {
         if (this.#suppressReopen)
@@ -2501,17 +2695,15 @@
         this.hide();
       }
       this.#markEngineMutation();
-      return result.option;
+      return result;
     }
     #creationIntent(input, { token = false } = {}) {
       const edit = this.#editEpoch;
-      const commit = this.#commitEpoch;
       const value = input.value;
       const selected = this.isSelect ? Array.from(this.#selectSource().selectedOptions) : [];
+      const stillCurrent = this.#captureAuthority();
       return () => {
-        if (!this.#alive() || this.#isLocked() || this.#resetPending)
-          return false;
-        if (this.#commitEpoch !== commit)
+        if (this.#isLocked() || !stillCurrent())
           return false;
         if (!token && (this.#editEpoch !== edit || input.value !== value))
           return false;
@@ -2546,12 +2738,12 @@
         return null;
       let created = { value: label, label };
       if (typeof this.options.create === "function") {
-        this.loading = true;
+        this.#creating = true;
         if (!fallback)
           this.#renderLoading();
         try {
           const result = await this.options.create(label, {
-            signal: this.abortController.signal,
+            signal: this.#abortController.signal,
             combobox: this,
             source: this.source,
             input,
@@ -2565,9 +2757,9 @@
             emit(this.source, "combobox:createerror", { combobox: this, label, error });
           return null;
         } finally {
-          this.loading = false;
+          this.#creating = false;
           if (!fallback && this.#alive())
-            this.#applyFilter(this.query);
+            this.#applyFilter(this.#query);
         }
       }
       if (!this.#alive())
@@ -2579,13 +2771,17 @@
         const { option } = appeared;
         if (isOptionDisabled(option))
           return null;
-        if (!option.selected && !this.#commitItemSelection(option, appeared, { keepQuery: token }))
-          return null;
-        return { ...appeared, option, selected: true };
+        let commitEpoch = this.#commitEpoch;
+        if (!option.selected) {
+          const selection = this.#commitItemSelection(option, appeared, { keepQuery: token });
+          if (!selection.committed)
+            return null;
+          commitEpoch = selection.commitEpoch;
+        }
+        return { item: { ...appeared, option, selected: true }, commitEpoch };
       }
-      if (this.options.maxItems > 0 && this.isMultiple && this.#selectSource().selectedOptions.length >= this.options.maxItems) {
+      if (this.#isAtMaxItems())
         return null;
-      }
       let option;
       try {
         option = this.addOption(created);
@@ -2595,8 +2791,10 @@
       }
       if (!option)
         return null;
-      if (!this.#commitItemSelection(option, created, { keepQuery: token })) {
-        option.remove();
+      const selection = this.#commitItemSelection(option, created, { keepQuery: token });
+      if (!selection.committed) {
+        if (selection.blockedBy !== "superseded" || !option.selected)
+          option.remove();
         return null;
       }
       if (!this.#alive())
@@ -2607,7 +2805,7 @@
         selected: true
       };
       emit(this.source, "combobox:create", { combobox: this, item });
-      return item;
+      return { item, commitEpoch: selection.commitEpoch };
     }
     async#runGuard(name, payload, input = this.input) {
       const guards = this.options.guards;
@@ -2619,7 +2817,7 @@
           combobox: this,
           source: this.source,
           input,
-          signal: this.abortController.signal
+          signal: this.#abortController.signal
         });
         return { ok: result !== false, refused: result === false };
       } catch (error) {
@@ -2627,6 +2825,15 @@
           emit(this.source, "combobox:guarderror", { combobox: this, guard: name, error });
         return { ok: false, refused: false, error };
       }
+    }
+    async#runMutationGuard(name, payload, input = this.input) {
+      const guard = await this.#runGuard(name, payload, input);
+      if (guard.error) {
+        if (this.#alive())
+          throw guard.error;
+        return false;
+      }
+      return guard.ok;
     }
     #closeOnSelect() {
       return this.options.closeOnSelect ?? !this.isMultiple;
@@ -2652,9 +2859,8 @@
       return { entries, rest: final ? "" : rest };
     }
     #resolveTokenCommit() {
-      if (this.options.maxItems > 0 && this.#selectSource().selectedOptions.length >= this.options.maxItems) {
+      if (this.#isAtMaxItems())
         return null;
-      }
       const resolved = this.#resolveTokens(this.#inputEl().value, true);
       const { entries } = resolved;
       const term = entries.map((entry) => entry.text.trim()).find(Boolean);
@@ -2673,7 +2879,7 @@
       let consumedLength = 0;
       for (let index = 0;index < entries.length; index++) {
         const entry = entries[index];
-        if (entry.text.trim() && this.options.maxItems > 0 && this.#selectSource().selectedOptions.length >= this.options.maxItems) {
+        if (entry.text.trim() && this.#isAtMaxItems()) {
           return {
             consumed: false,
             rest: typeof this.options.tokenize === "function" ? value : value.slice(consumedLength)
@@ -2696,8 +2902,8 @@
       const term = String(text ?? "").trim();
       if (!term)
         return true;
-      const created = await this.#create(term, { input: this.#inputEl(), token: true });
-      return created !== null;
+      const outcome = await this.#create(term, { input: this.#inputEl(), token: true });
+      return outcome !== null;
     }
     #enqueueTokens(batch) {
       this.#tokenQueue = this.#tokenQueue.then(batch).catch((error) => {
@@ -2739,19 +2945,21 @@
       });
     }
     #dispatchNativeValueEvents() {
-      this.#commitEpoch++;
+      const commitEpoch = ++this.#commitEpoch;
+      const previousSuppress = this.#suppressInputEvent;
       this.#suppressInputEvent = true;
       try {
         this.source.dispatchEvent(new Event("input", { bubbles: true }));
         this.source.dispatchEvent(new Event("change", { bubbles: true }));
       } finally {
-        this.#suppressInputEvent = false;
+        this.#suppressInputEvent = previousSuppress;
       }
+      return commitEpoch;
     }
     #commit() {
       this.source.removeAttribute("aria-invalid");
       this.#inputEl()?.removeAttribute("aria-invalid");
-      this.#dispatchNativeValueEvents();
+      return this.#dispatchNativeValueEvents();
     }
     addOption(rawItem, { selected = false } = {}) {
       if (!this.isSelect)
@@ -2774,14 +2982,16 @@
           return false;
         if (itemOrValue instanceof HTMLOptionElement)
           item.option = itemOrValue;
-        return this.#selectItem(item, { materialize: true });
+        const selection = this.#selectItem(item, { materialize: true });
+        return selection !== false && selection.committed;
       }
       const value = String(itemOrValue);
       const foundRaw = this.#items().find((candidate) => candidate.value === value) || this.#sourceItems().find((candidate) => candidate.value === value);
       const found = foundRaw ? foundRaw : null;
       if (!found)
         return false;
-      return this.#selectItem({ value: found.value, label: found.label }, { materialize: false });
+      const selection = this.#selectItem({ value: found.value, label: found.label }, { materialize: false });
+      return selection !== false && selection.committed;
     }
     async remove(valueOrOption) {
       if (!this.isSelect)
@@ -2790,19 +3000,14 @@
       if (!option || !this.#isRemovable(option))
         return false;
       const item = optionToItem(option);
-      const commit = this.#commitEpoch;
-      const guard = await this.#runGuard("remove", { item });
-      if (guard.error) {
-        if (this.#alive())
-          throw guard.error;
+      const stillCurrent = this.#captureAuthority();
+      const allowed = await this.#runMutationGuard("remove", { item });
+      if (!allowed)
         return false;
-      }
-      if (!guard.ok)
-        return false;
-      if (!this.#alive() || this.#resetPending || this.#commitEpoch !== commit || !this.#isRemovable(option))
+      if (!stillCurrent() || !this.#isRemovable(option))
         return false;
       const before = emit(this.source, "combobox:beforeremove", { combobox: this, item }, { cancelable: true });
-      if (before.defaultPrevented || !this.#alive() || this.#resetPending || this.#commitEpoch !== commit || !this.#isRemovable(option))
+      if (before.defaultPrevented || !stillCurrent() || !this.#isRemovable(option))
         return false;
       option.selected = false;
       this.#forgetSelection(option);
@@ -2822,19 +3027,13 @@
       if (!this.isSelect) {
         if (!this.source.value)
           return false;
-        const commit = this.#commitEpoch;
-        const inputGuard = await this.#runGuard("clear", {});
-        if (inputGuard.error) {
-          if (this.#alive())
-            throw inputGuard.error;
+        const stillCurrent = this.#captureAuthority();
+        if (!await this.#runMutationGuard("clear", {}))
           return false;
-        }
-        if (!inputGuard.ok)
-          return false;
-        if (!this.#alive() || this.#resetPending || this.#commitEpoch !== commit || !this.source.value)
+        if (!stillCurrent() || !this.source.value)
           return false;
         const before = emit(this.source, "combobox:beforeclear", { combobox: this }, { cancelable: true });
-        if (before.defaultPrevented || !this.#alive() || this.#resetPending || this.#commitEpoch !== commit)
+        if (before.defaultPrevented || !stillCurrent() || !this.source.value)
           return false;
         this.source.value = "";
         this.#dispatchNativeValueEvents();
@@ -2850,26 +3049,20 @@
       const clearable = () => Array.from(this.#selectSource().selectedOptions).filter((option) => !isOptionDisabled(option));
       if (!clearable().length)
         return false;
-      const commit = this.#commitEpoch;
-      const guard = await this.#runGuard("clear", {});
-      if (guard.error) {
-        if (this.#alive())
-          throw guard.error;
+      const stillCurrent = this.#captureAuthority();
+      if (!await this.#runMutationGuard("clear", {}))
         return false;
-      }
-      if (!guard.ok)
-        return false;
-      if (!this.#alive() || this.#resetPending || this.#commitEpoch !== commit || !clearable().length)
+      if (!stillCurrent() || !clearable().length)
         return false;
       const before = emit(this.source, "combobox:beforeclear", { combobox: this }, { cancelable: true });
-      if (before.defaultPrevented || !this.#alive() || this.#resetPending || this.#commitEpoch !== commit)
+      if (before.defaultPrevented || !stillCurrent())
         return false;
       const selected = clearable();
       if (!selected.length)
         return false;
       for (const option of selected)
         option.selected = false;
-      this.selectionOrder = this.selectionOrder.filter((option) => option.selected);
+      this.#selectionOrder = this.#selectionOrder.filter((option) => option.selected);
       this.#commit();
       if (!this.#alive())
         return true;
@@ -2892,19 +3085,19 @@
     move(itemOrValue, index) {
       if (this.mode !== "enhanced" || !this.isMultiple || this.options.selectionOrder !== "selected" || !this.#alive() || this.#resetPending)
         return false;
-      this.selectionOrder = this.#selectedOptionsInOrder();
-      const option = itemOrValue instanceof HTMLOptionElement ? itemOrValue : this.selectionOrder.find((entry) => entry.value === String(itemOrValue));
+      this.#selectionOrder = this.#selectedOptionsInOrder();
+      const option = itemOrValue instanceof HTMLOptionElement ? itemOrValue : this.#selectionOrder.find((entry) => entry.value === String(itemOrValue));
       if (!option?.selected || option.closest("select") !== this.#selectSource())
         return false;
-      const moved = moveValueInOrder(this.selectionOrder, option, index);
+      const moved = moveValueInOrder(this.#selectionOrder, option, index);
       if (!moved)
         return false;
       const { order: nextOrder, from, to } = moved;
       const before = emit(this.source, "combobox:beforereorder", { combobox: this, value: option.value, from, to }, { cancelable: true });
       if (before.defaultPrevented || !this.#alive() || this.#resetPending)
         return false;
-      const valueChanged = nextOrder.some((entry, position) => entry.value !== this.selectionOrder[position]?.value);
-      this.selectionOrder = nextOrder;
+      const valueChanged = nextOrder.some((entry, position) => entry.value !== this.#selectionOrder[position]?.value);
+      this.#selectionOrder = nextOrder;
       this.#renderChips();
       if (valueChanged)
         this.#dispatchNativeValueEvents();
@@ -2920,16 +3113,16 @@
       return true;
     }
     async loadMore() {
-      if (!this.#alive() || !this.nextCursor || typeof this.options.load !== "function")
+      if (!this.#alive() || !this.#nextCursor || typeof this.options.load !== "function")
         return false;
-      const cursor = this.nextCursor;
+      const cursor = this.#nextCursor;
       const searchEpoch = this.#searchEpoch;
-      const pending = this.#load(this.query, { cursor, append: true, debounce: false });
-      const controller = this.loadController;
+      const pending = this.#load(this.#query, { cursor, append: true, debounce: false });
+      const controller = this.#loadController;
       const loaded = await pending;
-      if (!this.#alive() || this.#resetPending || searchEpoch !== this.#searchEpoch || controller !== this.loadController || controller?.signal.aborted)
+      if (!this.#alive() || this.#resetPending || searchEpoch !== this.#searchEpoch || controller !== this.#loadController || controller?.signal.aborted)
         return false;
-      this.#applyFilter(this.query);
+      this.#applyFilter(this.#query);
       return loaded;
     }
     refresh() {
@@ -2943,10 +3136,10 @@
         this.#copyAccessibleName(this.#inputEl());
         mirrorDisabled(this.#inputEl(), this.source.matches(":disabled"));
         this.#inputEl().readOnly = this.source.hasAttribute("readonly");
-        const remembered = new Set(this.selectionOrder);
+        const remembered = new Set(this.#selectionOrder);
         for (const option of this.#selectSource().selectedOptions) {
           if (!remembered.has(option)) {
-            this.selectionOrder.push(option);
+            this.#selectionOrder.push(option);
             remembered.add(option);
           }
         }
@@ -2959,8 +3152,8 @@
         else
           this.#syncSingleLabel();
       }
-      this.query = this.isSelect && !this.isMultiple ? "" : this.#inputEl().value;
-      this.#applyFilter(this.query);
+      this.#query = this.isSelect && !this.isMultiple ? "" : this.#inputEl().value;
+      this.#applyFilter(this.#query);
       return this;
     }
     #syncSingleLabel() {
@@ -2978,16 +3171,7 @@
       const before = emit(this.source, "combobox:beforeopen", { combobox: this }, { cancelable: true });
       if (before.defaultPrevented || !this.#alive() || this.#resetPending)
         return false;
-      try {
-        this.#popoverEl().showPopover({ source: this.#inputEl() });
-      } catch {
-        this.#popoverEl().showPopover();
-      }
-      const mode = this.#resolvePositionMode();
-      this.#resolvedCoordinateSpace = mode.space;
-      this.#popoverEl().style.position = mode.position;
-      this.#positionPicker();
-      this.#startAutoUpdate();
+      this.#picker.open(this.options.coordinateSpace === "document" ? "document" : "viewport", this.#inputEl());
       openCombobox = this;
       return true;
     }
@@ -3002,41 +3186,39 @@
       if (before.defaultPrevented)
         return false;
       this.#closeEpoch++;
-      this.#popoverEl().hidePopover();
+      this.#picker?.close();
       if (openCombobox === this)
         openCombobox = null;
       return true;
     }
     isOpen() {
-      return this.mode === "enhanced" && this.#popoverEl().matches(":popover-open");
+      return this.mode === "enhanced" && (this.#picker?.isOpen ?? false);
     }
     dispose() {
-      if (this.abortController.signal.aborted)
+      if (this.#abortController.signal.aborted)
         return;
       if (instances.get(this.source) === this)
         instances.delete(this.source);
-      this.loadController?.abort();
-      this.abortController.abort();
-      this._sourceObserver?.disconnect();
-      this._sourceObserver = null;
-      if (this._sourceSyncTimer) {
-        clearTimeout(this._sourceSyncTimer);
-        this._sourceSyncTimer = null;
+      this.#loadController?.abort();
+      this.#abortController.abort();
+      this.#sourceObserver?.disconnect();
+      this.#sourceObserver = null;
+      if (this.#sourceSyncTimer) {
+        clearTimeout(this.#sourceSyncTimer);
+        this.#sourceSyncTimer = null;
       }
-      this._sourceSyncNeedsCatalogue = false;
+      this.#sourceSyncNeedsCatalogue = false;
       if (this.mode === "fallback") {
         this.fallbackControl?.remove();
         return;
       }
       if (openCombobox === this)
         openCombobox = null;
-      this.stopAutoUpdate?.();
-      this.stopAutoUpdate = null;
-      this.#popoverEl()?.remove();
+      this.#picker?.dispose();
       if (this.isSelect || this.datalist instanceof HTMLDataListElement) {
         const scope = this.isSelect ? Array.from(this.#selectSource().options) : Array.from(this.datalist.options);
         for (const option of scope) {
-          const marker = this.original.optionMarkers.get(option);
+          const marker = this.#original.optionMarkers.get(option);
           if (!marker)
             continue;
           if (marker.filtered === null)
@@ -3045,22 +3227,22 @@
             option.setAttribute("data-filtered", marker.filtered);
         }
       }
-      for (const { label, id } of this.original.inventedLabels) {
+      for (const { label, id } of this.#original.inventedLabels) {
         if (label.id === id)
           label.removeAttribute("id");
       }
       if (this.isSelect) {
         this.control?.remove();
         this.source.classList.remove("cb-source-hidden");
-        this.sourceSnapshot?.restore();
-        if (!this.ownsInput && this.#inputEl() && this.original.filterInputPlaceholder?.parentNode) {
-          this.original.filterInputPlaceholder.replaceWith(this.#inputEl());
+        this.#sourceSnapshot?.restore();
+        if (!this.#ownsInput && this.#inputEl() && this.#original.filterInputPlaceholder?.parentNode) {
+          this.#original.filterInputPlaceholder.replaceWith(this.#inputEl());
         }
         this.#inputEl()?.classList.remove("cb-input");
-        this.inputSnapshot?.restore();
+        this.#inputSnapshot?.restore();
       } else {
         this.source.classList.remove("cb-text-control");
-        this.inputSnapshot?.restore();
+        this.#inputSnapshot?.restore();
       }
     }
   }
@@ -3093,6 +3275,13 @@
   }
 
   class ComboBoxElement extends HTMLElement {
+    #combobox = null;
+    #source = null;
+    #options = {};
+    #sourceObserver = null;
+    #revision = 0;
+    #rebuildQueued = false;
+    #readyResolvers = [];
     static getDefaultMessages() {
       return Combobox.getDefaultMessages();
     }
@@ -3107,56 +3296,49 @@
     }
     constructor() {
       super();
-      this._combobox = null;
-      this._source = null;
-      this._options = {};
-      this._sourceObserver = null;
-      this._revision = 0;
-      this._rebuildQueued = false;
-      this._readyResolvers = [];
       this.#upgradeProperty("options");
     }
     connectedCallback() {
-      const revision = ++this._revision;
+      const revision = ++this.#revision;
       queueMicrotask(() => {
-        if (revision !== this._revision || !this.isConnected)
+        if (revision !== this.#revision || !this.isConnected)
           return;
         this.upgrade();
       });
     }
     disconnectedCallback() {
-      const revision = ++this._revision;
+      const revision = ++this.#revision;
       queueMicrotask(() => {
-        if (revision !== this._revision || this.isConnected)
+        if (revision !== this.#revision || this.isConnected)
           return;
         this.dispose();
       });
     }
     attributeChangedCallback(_name, oldValue, newValue) {
-      if (oldValue === newValue || !this._combobox)
+      if (oldValue === newValue || !this.#combobox)
         return;
       this.#scheduleRebuild();
     }
     get source() {
-      return this._source || this.#findSource();
+      return this.#source || this.#findSource();
     }
     get combobox() {
-      return this._combobox;
+      return this.#combobox;
     }
     get options() {
-      return { ...this._options };
+      return { ...this.#options };
     }
     set options(value) {
       if (value == null)
         value = {};
       if (typeof value !== "object")
         throw new TypeError("combo-box options must be an object");
-      this._options = { ...value };
-      if (this._combobox)
+      this.#options = { ...value };
+      if (this.#combobox)
         this.#scheduleRebuild();
     }
     configure(options = {}) {
-      this.options = { ...this._options, ...options };
+      this.options = { ...this.#options, ...options };
       return this;
     }
     upgrade() {
@@ -3168,20 +3350,20 @@
         this.#watchForSource();
         return null;
       }
-      this._sourceObserver?.disconnect();
-      this._sourceObserver = null;
-      if (this._combobox && this._source === source)
-        return this._combobox;
-      const previous = this._combobox;
-      this._combobox = null;
-      this._source = null;
+      this.#sourceObserver?.disconnect();
+      this.#sourceObserver = null;
+      if (this.#combobox && this.#source === source)
+        return this.#combobox;
+      const previous = this.#combobox;
+      this.#combobox = null;
+      this.#source = null;
       if (previous)
         previous.dispose();
       const combobox = new Combobox(source, this.#resolvedOptions());
       this.#restoreDurableState(combobox, durable);
-      this._combobox = combobox;
-      this._source = source;
-      const ready = this._readyResolvers.splice(0);
+      this.#combobox = combobox;
+      this.#source = source;
+      const ready = this.#readyResolvers.splice(0);
       for (const { resolve } of ready)
         resolve(combobox);
       this.dispatchEvent(new CustomEvent("combobox:ready", {
@@ -3191,7 +3373,7 @@
       return combobox;
     }
     #captureDurableState() {
-      const combobox = this._combobox;
+      const combobox = this.#combobox;
       if (!combobox?.isMultiple || combobox.options.selectionOrder !== "selected")
         return null;
       if (!(combobox.source instanceof HTMLSelectElement))
@@ -3207,19 +3389,20 @@
       if (!combobox.isMultiple || combobox.options.selectionOrder !== "selected")
         return;
       const selected = new Set(source.selectedOptions);
-      combobox.selectionOrder = durable.selectionOrder.filter((option) => selected.has(option) && option.closest("select") === source);
+      const order = durable.selectionOrder.filter((option) => selected.has(option) && option.closest("select") === source);
       for (const option of source.selectedOptions) {
-        if (!combobox.selectionOrder.includes(option))
-          combobox.selectionOrder.push(option);
+        if (!order.includes(option))
+          order.push(option);
       }
+      combobox.setSelectionOrder(order);
       combobox.refresh();
     }
     #teardown() {
-      this._sourceObserver?.disconnect();
-      this._sourceObserver = null;
-      const combobox = this._combobox;
-      this._combobox = null;
-      this._source = null;
+      this.#sourceObserver?.disconnect();
+      this.#sourceObserver = null;
+      const combobox = this.#combobox;
+      this.#combobox = null;
+      this.#source = null;
       combobox?.dispose();
     }
     #rebuild() {
@@ -3228,13 +3411,13 @@
       this.#upgrade(durable);
     }
     whenReady() {
-      if (this._combobox)
-        return Promise.resolve(this._combobox);
-      return new Promise((resolve, reject) => this._readyResolvers.push({ resolve, reject }));
+      if (this.#combobox)
+        return Promise.resolve(this.#combobox);
+      return new Promise((resolve, reject) => this.#readyResolvers.push({ resolve, reject }));
     }
     dispose() {
       this.#teardown();
-      const pending = this._readyResolvers.splice(0);
+      const pending = this.#readyResolvers.splice(0);
       if (!pending.length)
         return;
       const error = new DOMException("combo-box was disposed before it upgraded", "AbortError");
@@ -3253,13 +3436,13 @@
       return null;
     }
     #watchForSource() {
-      if (this._sourceObserver)
+      if (this.#sourceObserver)
         return;
-      this._sourceObserver = new MutationObserver(() => {
+      this.#sourceObserver = new MutationObserver(() => {
         if (this.#findSource())
           this.upgrade();
       });
-      this._sourceObserver.observe(this, { childList: true });
+      this.#sourceObserver.observe(this, { childList: true });
     }
     #resolvedOptions() {
       const attrs = {};
@@ -3271,15 +3454,15 @@
         if (value !== undefined)
           attrs[config.option ?? camelCase(attribute)] = value;
       }
-      return { ...attrs, ...this._options };
+      return { ...attrs, ...this.#options };
     }
     #scheduleRebuild() {
-      if (this._rebuildQueued)
+      if (this.#rebuildQueued)
         return;
-      this._rebuildQueued = true;
+      this.#rebuildQueued = true;
       queueMicrotask(() => {
-        this._rebuildQueued = false;
-        if (!this.isConnected || !this._combobox)
+        this.#rebuildQueued = false;
+        if (!this.isConnected || !this.#combobox)
           return;
         this.#rebuild();
       });

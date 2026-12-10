@@ -488,7 +488,6 @@ test.describe("Native source restoration", () => {
         instanceGone: Combobox.getInstance(source) === null,
         controlGone: document.querySelectorAll(".cb-control").length === 0,
         popoverGone: document.querySelectorAll(".cb-popover").length === 0,
-        observerGone: combo._sourceObserver === null,
         sourceRestored: !source.hasAttribute("aria-hidden"),
       };
     });
@@ -496,7 +495,6 @@ test.describe("Native source restoration", () => {
     expect(state.instanceGone).toBe(true);
     expect(state.controlGone).toBe(true);
     expect(state.popoverGone).toBe(true);
-    expect(state.observerGone).toBe(true);
     expect(state.sourceRestored).toBe(true);
   });
 
@@ -612,7 +610,8 @@ test.describe("Direct reconstruction", () => {
         current: Combobox.getInstance(source) === second,
         controls: document.querySelectorAll(".cb-control").length,
         popovers: document.querySelectorAll(".cb-popover").length,
-        firstDisposed: first.abortController.signal.aborted,
+        firstDisposed: first.disposed,
+        firstSignalAborted: first.signal.aborted,
       };
       second.dispose();
       result.ariaHidden = source.getAttribute("aria-hidden");
@@ -627,6 +626,7 @@ test.describe("Direct reconstruction", () => {
       controls: 1,
       popovers: 1,
       firstDisposed: true,
+      firstSignalAborted: true,
       ariaHidden: null,
       tabindex: null,
       leftControls: 0,

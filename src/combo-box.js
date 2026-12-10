@@ -65,6 +65,19 @@ function camelCase(name) {
  * - JS options may be assigned before custom-element registration
  */
 export class ComboBoxElement extends HTMLElement {
+  /** @type {Combobox | null} */
+  #combobox = null;
+  /** @type {ComboboxSource | null} */
+  #source = null;
+  /** @type {ComboboxOptions} */
+  #options = {};
+  /** @type {MutationObserver | null} */
+  #sourceObserver = null;
+  #revision = 0;
+  #rebuildQueued = false;
+  /** @type {Array<{ resolve: (combobox: Combobox) => void, reject: (reason: any) => void }>} */
+  #readyResolvers = [];
+
   /**
    * Read a copy of the shared default UI messages.
    * @returns {import("./messages.js").Messages}
@@ -96,38 +109,25 @@ export class ComboBoxElement extends HTMLElement {
 
   constructor() {
     super();
-    /** @type {Combobox | null} */
-    this._combobox = null;
-    /** @type {ComboboxSource | null} */
-    this._source = null;
-    /** @type {ComboboxOptions} */
-    this._options = {};
-    /** @type {MutationObserver | null} */
-    this._sourceObserver = null;
-    this._revision = 0;
-    this._rebuildQueued = false;
-    /** @type {Array<{ resolve: (combobox: Combobox) => void, reject: (reason: any) => void }>} */
-    this._readyResolvers = [];
-
     // Upgrade properties assigned while <combo-box> was still an unknown
     // element, e.g. box.options = { load() {} }; defineCombobox();
     this.#upgradeProperty("options");
   }
 
   connectedCallback() {
-    const revision = ++this._revision;
+    const revision = ++this.#revision;
     queueMicrotask(() => {
-      if (revision !== this._revision || !this.isConnected) return;
+      if (revision !== this.#revision || !this.isConnected) return;
       this.upgrade();
     });
   }
 
   disconnectedCallback() {
-    const revision = ++this._revision;
+    const revision = ++this.#revision;
     // DOM moves commonly disconnect/reconnect synchronously. Deferring teardown
     // avoids destroying state for a simple move while still cleaning removals.
     queueMicrotask(() => {
-      if (revision !== this._revision || this.isConnected) return;
+      if (revision !== this.#revision || this.isConnected) return;
       this.dispose();
     });
   }
@@ -138,7 +138,7 @@ export class ComboBoxElement extends HTMLElement {
    * @param {string | null} newValue
    */
   attributeChangedCallback(_name, oldValue, newValue) {
-    if (oldValue === newValue || !this._combobox) return;
+    if (oldValue === newValue || !this.#combobox) return;
     this.#scheduleRebuild();
   }
 
@@ -148,7 +148,7 @@ export class ComboBoxElement extends HTMLElement {
    * @returns {ComboboxSource | null}
    */
   get source() {
-    return this._source || this.#findSource();
+    return this.#source || this.#findSource();
   }
 
   /**
@@ -157,7 +157,7 @@ export class ComboBoxElement extends HTMLElement {
    * @returns {Combobox | null}
    */
   get combobox() {
-    return this._combobox;
+    return this.#combobox;
   }
 
   /**
@@ -166,7 +166,7 @@ export class ComboBoxElement extends HTMLElement {
    * @returns {ComboboxOptions}
    */
   get options() {
-    return { ...this._options };
+    return { ...this.#options };
   }
 
   /**
@@ -175,8 +175,8 @@ export class ComboBoxElement extends HTMLElement {
   set options(value) {
     if (value == null) value = {};
     if (typeof value !== "object") throw new TypeError("combo-box options must be an object");
-    this._options = { ...value };
-    if (this._combobox) this.#scheduleRebuild();
+    this.#options = { ...value };
+    if (this.#combobox) this.#scheduleRebuild();
   }
 
   /**
@@ -186,7 +186,7 @@ export class ComboBoxElement extends HTMLElement {
    * @returns {this}
    */
   configure(options = {}) {
-    this.options = { ...this._options, ...options };
+    this.options = { ...this.#options, ...options };
     return this;
   }
 
@@ -215,25 +215,25 @@ export class ComboBoxElement extends HTMLElement {
 
     // The engine is imported statically above, so a missing source child is
     // the only reason to defer enhancement.
-    this._sourceObserver?.disconnect();
-    this._sourceObserver = null;
+    this.#sourceObserver?.disconnect();
+    this.#sourceObserver = null;
 
-    if (this._combobox && this._source === source) return this._combobox;
+    if (this.#combobox && this.#source === source) return this.#combobox;
     // Clear both slots before constructing: if `new Combobox(...)` throws (e.g.
     // a datalist id that no longer resolves), the element must not keep a
     // disposed instance paired with the new source, or the next upgrade() would
     // short-circuit on `_source === source` and hand it back.
-    const previous = this._combobox;
-    this._combobox = null;
-    this._source = null;
+    const previous = this.#combobox;
+    this.#combobox = null;
+    this.#source = null;
     if (previous) previous.dispose();
 
     const combobox = new Combobox(source, this.#resolvedOptions());
     this.#restoreDurableState(combobox, durable);
-    this._combobox = combobox;
-    this._source = source;
+    this.#combobox = combobox;
+    this.#source = source;
 
-    const ready = this._readyResolvers.splice(0);
+    const ready = this.#readyResolvers.splice(0);
     for (const { resolve } of ready) resolve(combobox);
 
     this.dispatchEvent(
@@ -252,7 +252,7 @@ export class ComboBoxElement extends HTMLElement {
    * @returns {{ selectionOrder: HTMLOptionElement[] } | null}
    */
   #captureDurableState() {
-    const combobox = this._combobox;
+    const combobox = this.#combobox;
     if (!combobox?.isMultiple || combobox.options.selectionOrder !== "selected") return null;
     if (!(combobox.source instanceof HTMLSelectElement)) return null;
     return { selectionOrder: [...combobox.selectionOrder] };
@@ -270,12 +270,13 @@ export class ComboBoxElement extends HTMLElement {
     if (!(source instanceof HTMLSelectElement)) return;
     if (!combobox.isMultiple || combobox.options.selectionOrder !== "selected") return;
     const selected = new Set(source.selectedOptions);
-    combobox.selectionOrder = durable.selectionOrder.filter(
+    const order = durable.selectionOrder.filter(
       (option) => selected.has(option) && option.closest("select") === source,
     );
     for (const option of source.selectedOptions) {
-      if (!combobox.selectionOrder.includes(option)) combobox.selectionOrder.push(option);
+      if (!order.includes(option)) order.push(option);
     }
+    combobox.setSelectionOrder(order);
     combobox.refresh();
   }
 
@@ -284,11 +285,11 @@ export class ComboBoxElement extends HTMLElement {
    * use it; only `dispose()` also settles pending `whenReady()` promises.
    */
   #teardown() {
-    this._sourceObserver?.disconnect();
-    this._sourceObserver = null;
-    const combobox = this._combobox;
-    this._combobox = null;
-    this._source = null;
+    this.#sourceObserver?.disconnect();
+    this.#sourceObserver = null;
+    const combobox = this.#combobox;
+    this.#combobox = null;
+    this.#source = null;
     combobox?.dispose();
   }
 
@@ -309,8 +310,8 @@ export class ComboBoxElement extends HTMLElement {
    * @returns {Promise<Combobox>}
    */
   whenReady() {
-    if (this._combobox) return Promise.resolve(this._combobox);
-    return new Promise((resolve, reject) => this._readyResolvers.push({ resolve, reject }));
+    if (this.#combobox) return Promise.resolve(this.#combobox);
+    return new Promise((resolve, reject) => this.#readyResolvers.push({ resolve, reject }));
   }
 
   /**
@@ -320,7 +321,7 @@ export class ComboBoxElement extends HTMLElement {
    */
   dispose() {
     this.#teardown();
-    const pending = this._readyResolvers.splice(0);
+    const pending = this.#readyResolvers.splice(0);
     if (!pending.length) return;
     const error = new DOMException("combo-box was disposed before it upgraded", "AbortError");
     for (const { reject } of pending) reject(error);
@@ -342,11 +343,11 @@ export class ComboBoxElement extends HTMLElement {
   }
 
   #watchForSource() {
-    if (this._sourceObserver) return;
-    this._sourceObserver = new MutationObserver(() => {
+    if (this.#sourceObserver) return;
+    this.#sourceObserver = new MutationObserver(() => {
       if (this.#findSource()) this.upgrade();
     });
-    this._sourceObserver.observe(this, { childList: true });
+    this.#sourceObserver.observe(this, { childList: true });
   }
 
   /**
@@ -372,15 +373,15 @@ export class ComboBoxElement extends HTMLElement {
     }
 
     // JS wins over markup for behavior that needs an explicit override.
-    return /** @type {ComboboxOptions} */ ({ ...attrs, ...this._options });
+    return /** @type {ComboboxOptions} */ ({ ...attrs, ...this.#options });
   }
 
   #scheduleRebuild() {
-    if (this._rebuildQueued) return;
-    this._rebuildQueued = true;
+    if (this.#rebuildQueued) return;
+    this.#rebuildQueued = true;
     queueMicrotask(() => {
-      this._rebuildQueued = false;
-      if (!this.isConnected || !this._combobox) return;
+      this.#rebuildQueued = false;
+      if (!this.isConnected || !this.#combobox) return;
       this.#rebuild();
     });
   }

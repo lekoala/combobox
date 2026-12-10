@@ -60,6 +60,87 @@ export function optionToItem(option) {
     data: { ...option.dataset },
   };
 }
+
+/**
+ * Copy an item's serializable payload onto a native `<option>`.
+ * @param {HTMLOptionElement} option
+ * @param {import("./helpers.js").ComboboxItem} item
+ * @returns {HTMLOptionElement}
+ */
+function applyItemToOption(option, item) {
+  option.disabled = Boolean(item.disabled);
+  if (item.title) option.title = item.title;
+  if (item.data) Object.assign(option.dataset, item.data);
+  return option;
+}
+
+/**
+ * One `<datalist>` entry as a canonical item. Selected state is the input's
+ * current value, not a native option flag.
+ * @param {HTMLOptionElement} option
+ * @param {string} selectedValue
+ * @returns {import("./helpers.js").ComboboxItem}
+ */
+function datalistToItem(option, selectedValue) {
+  return {
+    value: option.value,
+    label: option.label || option.value,
+    disabled: option.disabled,
+    selected: selectedValue === option.value,
+    group: "",
+    option,
+    data: { ...option.dataset },
+  };
+}
+
+/**
+ * One preserved (still selected) native option carried across a catalogue
+ * replacement. `groupNode` keeps the authored `<optgroup>` identity when it
+ * survives the rebuild; it is not part of the public item shape.
+ * @typedef {import("./helpers.js").ComboboxItem & {
+ *   groupNode: HTMLOptGroupElement | null
+ * }} PreservedItem
+ */
+
+/**
+ * Resolve (or create) the `<optgroup>` an option belongs to and keep it
+ * attached to the select. A preserved authored group node is reused as-is;
+ * otherwise a group is matched by label, then created.
+ * @param {HTMLSelectElement} select
+ * @param {string} label
+ * @param {{ groupNode?: HTMLOptGroupElement | null, disabled?: boolean }} [options]
+ * @returns {HTMLOptGroupElement}
+ */
+function groupFor(select, label, { groupNode = null, disabled = false } = {}) {
+  if (groupNode) {
+    if (groupNode.parentNode !== select) select.append(groupNode);
+    return groupNode;
+  }
+  for (const child of select.children) {
+    if (child instanceof HTMLOptGroupElement && child.label === label) return child;
+  }
+  const group = document.createElement("optgroup");
+  group.label = label;
+  if (disabled) group.disabled = true;
+  select.append(group);
+  return group;
+}
+
+/**
+ * Append one option under its group (or directly to the select).
+ * @param {HTMLSelectElement} select
+ * @param {HTMLOptionElement} option
+ * @param {string} groupLabel
+ * @param {HTMLOptGroupElement | null} [groupNode]
+ * @param {boolean} [disabled]
+ */
+function appendGrouped(select, option, groupLabel, groupNode = null, disabled = false) {
+  if (!groupLabel) {
+    select.append(option);
+    return;
+  }
+  groupFor(select, groupLabel, { groupNode, disabled }).append(option);
+}
 /**
  * Read the native catalogue as canonical items: the select's
  * `<option>`/`<optgroup>` set, or the `<datalist>` for an
@@ -77,15 +158,7 @@ export function readSourceItems(combobox) {
   }
 
   if (!datalist) return [];
-  return Array.from(datalist.options).map((option) => ({
-    value: option.value,
-    label: option.label || option.value,
-    disabled: option.disabled,
-    selected: source.value === option.value,
-    group: "",
-    option,
-    data: { ...option.dataset },
-  }));
+  return Array.from(datalist.options).map((option) => datalistToItem(option, source.value));
 }
 
 /**
@@ -169,7 +242,9 @@ export function fieldsFor(combobox) {
  * @param {import("./combobox.js").Combobox} combobox
  * @param {import("./helpers.js").ComboboxItem[]} normalized
  * @param {{ preserveSelected?: boolean }} [options]
- * @returns {void}
+ * @returns {Set<HTMLOptionElement> | null} The selected nodes kept across the
+ *   replacement (select-backed only); the caller owns the selection-order
+ *   reconciliation.
  */
 export function replaceCatalogue(combobox, normalized, { preserveSelected = combobox.isSelect } = {}) {
   const { isSelect, isMultiple, options, datalist } = combobox;
@@ -182,7 +257,7 @@ export function replaceCatalogue(combobox, normalized, { preserveSelected = comb
     // preserved nodes land back under an equivalent group.
     const preserved = preserveSelected ? Array.from(select.selectedOptions) : [];
     const preservedSet = new Set(preserved);
-    /** @type {import("./helpers.js").ComboboxItem[]} */
+    /** @type {PreservedItem[]} */
     const preservedItems = preserved.map((option) => {
       const group = option.parentElement instanceof HTMLOptGroupElement ? option.parentElement : null;
       return {
@@ -211,60 +286,59 @@ export function replaceCatalogue(combobox, normalized, { preserveSelected = comb
     // Adopt one preserved node per selected element, then fresh nodes for the
     // new catalogue. Normalized `selected` flags select fresh nodes only;
     // preserved nodes keep their live `selected` state untouched.
-    /** @type {import("./helpers.js").ComboboxItem[]} */
+    /** @type {Array<PreservedItem | import("./helpers.js").ComboboxItem>} */
     const catalog = [...preservedItems, ...normalized];
 
+    // One cache for the whole rebuild: label → group. A group lookup stays O(1)
+    // instead of rescanning the select's children for every option (which made
+    // large grouped catalogues quadratic).
+    /** @type {Map<string, HTMLOptGroupElement>} */
     const groups = new Map();
-    const appendedGroups = new Set();
     /**
-     * @param {HTMLOptionElement} option
-     * @param {string} groupLabel
-     * @param {HTMLOptGroupElement | null} [groupNode]
+     * @param {string} label
+     * @param {HTMLOptGroupElement | null} groupNode
+     * @returns {HTMLOptGroupElement}
      */
-    const appendOption = (option, groupLabel, groupNode = null) => {
-      if (groupLabel) {
-        let group = groupNode || groups.get(groupLabel);
-        if (!group) {
-          group = document.createElement("optgroup");
-          group.label = groupLabel;
-          if (groupDisabled.get(groupLabel)) group.disabled = true;
-        }
-        if (!groups.has(groupLabel)) groups.set(groupLabel, group);
-        if (!appendedGroups.has(group)) {
-          select.append(group);
-          appendedGroups.add(group);
-        }
-        group.append(option);
-      } else {
-        select.append(option);
+    const groupForCatalogue = (label, groupNode) => {
+      if (groupNode) {
+        if (groupNode.parentNode !== select) select.append(groupNode);
+        if (!groups.has(label)) groups.set(label, groupNode);
+        return groupNode;
       }
+      let group = groups.get(label);
+      if (!group) {
+        group = document.createElement("optgroup");
+        group.label = label;
+        if (groupDisabled.get(label)) group.disabled = true;
+        select.append(group);
+        groups.set(label, group);
+      }
+      return group;
     };
 
-    if (emptyOption && !isMultiple && !preservedSet.has(emptyOption)) appendOption(emptyOption, "");
+    if (emptyOption && !isMultiple && !preservedSet.has(emptyOption)) select.append(emptyOption);
     for (const item of catalog) {
+      const groupLabel = item.group || "";
       if (item.option instanceof HTMLOptionElement) {
-        appendOption(item.option, item.group || "", item.groupNode || null);
+        const groupNode = /** @type {PreservedItem} */ (item).groupNode ?? null;
+        if (groupLabel) groupForCatalogue(groupLabel, groupNode).append(item.option);
+        else select.append(item.option);
         continue;
       }
       // An empty value is a legitimate option only when allowEmptyOption
       // admits it; otherwise it would shadow the collection's real entries.
       if (!item.value && !options.allowEmptyOption) continue;
       const option = new Option(item.label, item.value, Boolean(item.selected), Boolean(item.selected));
-      option.disabled = Boolean(item.disabled);
-      if (item.title) option.title = item.title;
-      if (item.data) Object.assign(option.dataset, item.data);
-      appendOption(option, item.group || "");
+      applyItemToOption(option, item);
+      if (groupLabel) groupForCatalogue(groupLabel, null).append(option);
+      else select.append(option);
     }
-    // Drop remembered order entries whose nodes left the catalogue; newly
-    // selected fresh nodes join in catalogue order.
-    combobox.selectionOrder = combobox.selectionOrder.filter((option) => preservedSet.has(option));
-    for (const option of select.selectedOptions) {
-      if (!combobox.selectionOrder.includes(option)) combobox.selectionOrder.push(option);
-    }
-    return;
+    // The caller reconciles the remembered order: this module only rebuilds
+    // the native catalogue and reports which selected nodes survived.
+    return preservedSet;
   }
 
-  if (!datalist) return;
+  if (!datalist) return null;
   datalist.replaceChildren();
   for (const item of normalized) {
     const option = document.createElement("option");
@@ -273,6 +347,7 @@ export function replaceCatalogue(combobox, normalized, { preserveSelected = comb
     if (item.data) Object.assign(option.dataset, item.data);
     datalist.append(option);
   }
+  return null;
 }
 
 /**
@@ -294,30 +369,12 @@ export function appendCatalogOption(combobox, item, { selected = false } = {}) {
   const option = adopted
     ? /** @type {HTMLOptionElement} */ (item.option)
     : new Option(item.label, item.value, false, selected);
-  if (!adopted) {
-    option.disabled = Boolean(item.disabled);
-    if (item.title) option.title = item.title;
-    if (item.data) Object.assign(option.dataset, item.data);
-  }
+  if (!adopted) applyItemToOption(option, item);
   // An adopted node already inside this select keeps its place (group
   // included); a detached or foreign node is inserted like a fresh one so the
   // selection and the form value actually land.
   if (option.closest("select") !== source) {
-    if (item.group) {
-      let group = /** @type {HTMLOptGroupElement | undefined} */ (
-        Array.from(source.children).find(
-          (node) => node instanceof HTMLOptGroupElement && node.label === item.group,
-        )
-      );
-      if (!group) {
-        group = document.createElement("optgroup");
-        group.label = item.group;
-        source.append(group);
-      }
-      group.append(option);
-    } else {
-      source.add(option);
-    }
+    appendGrouped(source, option, item.group || "");
   }
   if (selected && !option.selected) option.selected = true;
   return option;

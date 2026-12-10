@@ -71,6 +71,32 @@ customElements.define("app-combobox", class extends ComboBoxElement {});
 
 Child lookup is **direct children only**: a source nested inside another element is not found.
 
+### State: value, interaction text and query
+
+Three states stay distinct and must not be collapsed into one another:
+
+| State | Owner | Meaning |
+| --- | --- | --- |
+| `source.value` / selected options | native form control | what the form submits |
+| `combobox.input.value` | interaction input | visible text, which may be a selected option's label in a single select |
+| `combobox.query` | engine | the search currently applied to the result store |
+
+`search(query)` applies a search without touching the visible text; `setQuery(value)` writes the interaction input first and then searches. In a single select the input can show the selected label while `query` stays `""`.
+
+### Result state
+
+The observable state is exposed through read-only getters; mutation goes
+through the documented methods (`search`, `setQuery`, `setResults`, `select`,
+`remove`, `move`, …). Assigning `combobox.loading = false` or reaching for the
+lifecycle controller is not part of the API.
+
+- `combobox.loading` is true while a remote `load()` is in flight.
+- `combobox.creating` is true while an async `create()` callback is in flight.
+- `combobox.busy` is the merged view (`loading || creating`) used by rendering and navigation. A pending creation and a pending remote load are independent: whichever settles first never clears the other's state.
+- `combobox.query` is the applied search; `combobox.activeIndex`, `combobox.filteredItems` and `combobox.results` are read-only views.
+- `combobox.disposed` is true once `dispose()` ran or a replacement instance took over the source.
+- `combobox.signal` is a read-only `AbortSignal` that aborts on `dispose()`. Use it for application work that must stop with the instance; the former `abortController` field is no longer exposed.
+
 ### Lifecycle
 
 - element connected → `upgrade()` runs on the next microtask;
@@ -151,7 +177,7 @@ behavior. Native form semantics stay on the enhanced `<input>`/`<select>`.
 `data-*` attributes on **source items** are application metadata exposed as
 `item.data` (e.g. they feed `search-fields="label,email"`), never combobox
 configuration — there is no generic `data-*` → option mapping and no
-source-level `data-*` configuration API. Wrapper options (`_options`) take precedence over markup.
+source-level `data-*` configuration API. Wrapper options set in JavaScript take precedence over markup.
 
 ### Declarative surface freeze (0.1)
 
@@ -587,10 +613,11 @@ mirror the select's `:disabled` state (at init and on `refresh()`/`sync()`) and
 refuse interaction on a disabled select; its Add input uses the
 placeholder as its accessible name, or `messages.add` when the placeholder is blank.
 
-Creation and remote loads currently share a loading indicator. If they overlap,
-creation completion can hide the indicator while the remote request is still
-pending. Remote requests still follow their normal cancellation and stale-response
-checks; the limitation concerns the loading indicator.
+Creation and remote loads are independent operations with separate state:
+`loading` tracks a remote request, `creating` tracks an async `create()` callback,
+and `busy` merges both for rendering/navigation. A creation completing never
+hides a still-pending remote loading row (and vice versa); remote requests keep
+their normal cancellation and stale-response checks.
 
 ### `createFilter(value, context)`
 

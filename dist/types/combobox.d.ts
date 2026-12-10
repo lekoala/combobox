@@ -19,6 +19,17 @@ export type LoadResult = {
     items: import("./helpers.js").ComboboxItem[];
     cursor: string | null;
 } | import("./helpers.js").ComboboxItem[];
+export type SelectionCommit = {
+    committed: boolean;
+    commitEpoch: number;
+    blockedBy?: "vetoed" | "superseded" | "ineligible" | "capped" | "disposed";
+};
+export type CreationOutcome = {
+    option: HTMLOptionElement | null;
+    item: import("./helpers.js").ComboboxItem;
+    kind: "idempotent" | "selected" | "created";
+    commitEpoch: number;
+};
 export type LoadCallback = (query: string, context: LoadContext) => Promise<LoadResult>;
 export type CreateContext = {
     signal: AbortSignal;
@@ -59,6 +70,31 @@ export type AttributeSnapshot = {
      * was absent, rewrites what had a value)
      */
     restore: () => void;
+};
+export type OriginalState = {
+    /**
+     * Placeholder standing in for
+     * a relocated author-supplied filter input
+     */
+    filterInputPlaceholder: Comment | null;
+    /**
+     *   `<label>` elements whose `id` the engine invented for `aria-labelledby`
+     */
+    inventedLabels: Array<{
+        label: HTMLLabelElement;
+        id: string;
+    }>;
+    /**
+     * Authored
+     * accessible attributes on the interaction input
+     */
+    inputAccessible: Map<string, string | null> | null;
+    /**
+     *   Authored `data-filtered` values snapshotted on first write
+     */
+    optionMarkers: WeakMap<HTMLOptionElement, {
+        filtered: string | null;
+    }>;
 };
 export type Messages = import("./messages.js").Messages;
 export type RenderMap = {
@@ -177,6 +213,19 @@ export type ViewState = {
  * @typedef {Object} AttributeSnapshot
  * @property {() => void} restore Restore the captured attributes (removes what
  *   was absent, rewrites what had a value)
+ */
+/**
+ * Authored state the engine mutates on elements it does not own, captured so
+ * `dispose()` can restore it exactly.
+ * @typedef {Object} OriginalState
+ * @property {Comment | null} filterInputPlaceholder Placeholder standing in for
+ *   a relocated author-supplied filter input
+ * @property {Array<{ label: HTMLLabelElement, id: string }>} inventedLabels
+ *   `<label>` elements whose `id` the engine invented for `aria-labelledby`
+ * @property {Map<string, string | null> | null} inputAccessible Authored
+ *   accessible attributes on the interaction input
+ * @property {WeakMap<HTMLOptionElement, { filtered: string | null }>} optionMarkers
+ *   Authored `data-filtered` values snapshotted on first write
  */
 /**
  * UI status messages (noResults/loading/loadError text, create/position label
@@ -314,78 +363,22 @@ export declare class Combobox {
     source: ComboboxSource;
     isSelect: boolean;
     isMultiple: boolean;
-    abortController: AbortController;
-    /** @type {AbortController | null} */
-    loadController: AbortController | null;
-    activeIndex: number;
-    /** @type {import("./helpers.js").ComboboxItem[]} */
-    filteredItems: import("./helpers.js").ComboboxItem[];
-    /** @type {import("./helpers.js").ComboboxItem[] | null} */
-    results: import("./helpers.js").ComboboxItem[] | null;
-    /** @type {HTMLOptionElement[]} */
-    selectionOrder: HTMLOptionElement[];
-    /** @type {WeakMap<HTMLElement, HTMLOptionElement>} */
-    _chipOptions: WeakMap<HTMLElement, HTMLOptionElement>;
-    /** @type {string | null} */
-    nextCursor: string | null;
-    loading: boolean;
-    /** @type {*} */
-    loadError: any;
-    query: string;
     id: number;
     mode: string;
-    composing: boolean;
-    /** @type {MutationObserver | null} */
-    _sourceObserver: MutationObserver | null;
-    /** @type {ReturnType<typeof setTimeout> | null} */
-    _sourceSyncTimer: ReturnType<typeof setTimeout> | null;
-    _sourceSyncNeedsCatalogue: boolean;
-    /** @type {ComboboxOptions} */
-    explicitOptions: ComboboxOptions;
     /** @type {ResolvedOptions} */
     options: ResolvedOptions;
-    original: {
-        /** @type {Comment | null} */
-        filterInputPlaceholder: Comment | null;
-        /** @type {Array<{ label: HTMLLabelElement, id: string }>} */
-        inventedLabels: Array<{
-            label: HTMLLabelElement;
-            id: string;
-        }>;
-        /** @type {Map<string, string | null> | null} */
-        inputAccessible: Map<string, string | null> | null;
-        /** @type {WeakMap<HTMLOptionElement, { filtered: string | null }>} */
-        optionMarkers: WeakMap<HTMLOptionElement, {
-            filtered: string | null;
-        }>;
-    };
-    /** @type {HTMLLabelElement[]} */
-    boundLabels: HTMLLabelElement[];
-    ownsInput: boolean;
     /** @type {HTMLElement | null} */
     fallbackControl: HTMLElement | null;
     /** @type {HTMLElement | null} */
     control: HTMLElement | null;
     /** @type {HTMLElement | null} */
     anchor: HTMLElement | null;
-    /** @type {(() => void) | null} */
-    stopAutoUpdate: (() => void) | null;
     /** @type {HTMLInputElement | null} */
     input: HTMLInputElement | null;
     /** @type {HTMLElement | null} */
     chips: HTMLElement | null;
     /** @type {HTMLDataListElement | null} */
     datalist: HTMLDataListElement | null;
-    /** @type {AttributeSnapshot | null} */
-    inputSnapshot: AttributeSnapshot | null;
-    /** @type {AttributeSnapshot | null} */
-    sourceSnapshot: AttributeSnapshot | null;
-    /** @type {HTMLElement | null} */
-    popover: HTMLElement | null;
-    /** @type {HTMLElement | null} */
-    listbox: HTMLElement | null;
-    /** @type {HTMLElement | null} */
-    status: HTMLElement | null;
     static supported: boolean;
     /**
      * Read the current default UI messages. Returns a shallow copy; mutating
@@ -453,6 +446,110 @@ export declare class Combobox {
      */
     constructor(element: ComboboxSource, options?: ComboboxOptions);
     get visibleItems(): import("./helpers.js").ComboboxItem[];
+    /**
+     * True while an operation owns the result area (remote load or async
+     * creation). Rendering and navigation use this merged view; `loading` and
+     * `creating` stay independent so one operation never clears the other.
+     * @public
+     * @returns {boolean}
+     */
+    get busy(): boolean;
+    /**
+     * The rendered active row index, or -1 when none is active.
+     * @public
+     * @returns {number}
+     */
+    get activeIndex(): number;
+    /**
+     * The current result store after the match/filter/score/sort pipeline. The
+     * array is a read-only view: mutate it through the public API.
+     * @public
+     * @returns {import("./helpers.js").ComboboxItem[]}
+     */
+    get filteredItems(): import("./helpers.js").ComboboxItem[];
+    /**
+     * Transient remote/custom results, or `null` when the source catalogue is
+     * authoritative. Read-only view.
+     * @public
+     * @returns {import("./helpers.js").ComboboxItem[] | null}
+     */
+    get results(): import("./helpers.js").ComboboxItem[] | null;
+    /**
+     * The remembered selection order (option identities, never values).
+     * Read-only view; use `move()` to reorder.
+     * @public
+     * @returns {HTMLOptionElement[]}
+     */
+    get selectionOrder(): HTMLOptionElement[];
+    /**
+     * The cursor returned by the last paged remote load, or null.
+     * @public
+     * @returns {string | null}
+     */
+    get nextCursor(): string | null;
+    /**
+     * True while a remote `load()` is in flight.
+     * @public
+     * @returns {boolean}
+     */
+    get loading(): boolean;
+    /**
+     * True while an async `create()` callback is in flight.
+     * @public
+     * @returns {boolean}
+     */
+    get creating(): boolean;
+    /**
+     * The last remote load error, or null once the error row is cleared.
+     * @public
+     * @returns {*}
+     */
+    get loadError(): any;
+    /**
+     * The search applied to the result store (distinct from the visible input
+     * text). Read-only; use `search()`/`setQuery()`.
+     * @public
+     * @returns {string}
+     */
+    get query(): string;
+    /**
+     * Whether an IME composition owns the interaction input.
+     * @public
+     * @returns {boolean}
+     */
+    get composing(): boolean;
+    /**
+     * True once `dispose()` ran (or a replacement construction took over).
+     * @public
+     * @returns {boolean}
+     */
+    get disposed(): boolean;
+    /**
+     * Read-only abort signal tied to this instance's lifetime. It aborts on
+     * `dispose()` and is the replacement for passing `abortController.signal`
+     * to cancellable work. The controller itself is not exposed.
+     * @public
+     * @returns {AbortSignal}
+     */
+    get signal(): AbortSignal;
+    /**
+     * The top-layer picker root (enhanced mode only).
+     * @public
+     * @returns {HTMLElement | null}
+     */
+    get popover(): HTMLElement | null;
+    /**
+     * The picker listbox (enhanced mode only).
+     * @public
+     * @returns {HTMLElement | null}
+     */
+    get listbox(): HTMLElement | null;
+    /**
+     * The picker live status region (enhanced mode only).
+     * @public
+     * @returns {HTMLElement | null}
+     */
+    get status(): HTMLElement | null;
     /** Set transient picker results without turning the select into a remote cache. */
     /**
      * @param {Array<any>} items

@@ -353,3 +353,20 @@ test.describe("State revalidated after an async guard", () => {
     expect(state).toEqual({ result: false, changes: 0 });
   });
 });
+
+test("a reentrant beforeselect selection is authoritative and respects maxItems", async ({ page }) => {
+  await setup(page, "/test/fixtures/features.html");
+  test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
+  const state = await page.evaluate(() => {
+    const select = document.getElementById("twinlabels");
+    const combo = Combobox.getOrCreateInstance(select, { maxItems: 1 });
+    select.addEventListener("combobox:beforeselect", (event) => {
+      if (event.detail.item.value === "a") combo.select("b");
+    });
+    const accepted = combo.select("a");
+    return { accepted, values: [...select.selectedOptions].map((option) => option.value) };
+  });
+  // A is superseded by B: it must not mutate the selection, and the cap holds.
+  expect(state.accepted).toBe(false);
+  expect(state.values).toEqual(["b"]);
+});

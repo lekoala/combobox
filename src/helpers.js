@@ -340,7 +340,10 @@ export function parseList(raw) {
  * caller can omit the option and keep the DEFAULTS value), present → `true`
  * unless the authored value is exactly the string `"false"`.
  *
- * @param {Element} element
+ * The parameter is a minimal read-only attribute interface, not `Element`, so
+ * this module stays DOM-free and the helper is unit-testable with a stub.
+ *
+ * @param {{ hasAttribute: (name: string) => boolean, getAttribute: (name: string) => string | null }} element
  * @param {string} name
  * @returns {boolean | undefined}
  */
