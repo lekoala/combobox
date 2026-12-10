@@ -355,6 +355,7 @@ test.describe("State revalidated after an async guard", () => {
 });
 
 test("a reentrant beforeselect selection is authoritative and respects maxItems", async ({ page }) => {
+  await setup(page, "/test/fixtures/features.html");
   test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
   const state = await page.evaluate(() => {
     const select = document.getElementById("twinlabels");

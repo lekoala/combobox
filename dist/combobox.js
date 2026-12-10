@@ -1526,6 +1526,9 @@
     get disposed() {
       return this.#abortController.signal.aborted;
     }
+    get signal() {
+      return this.#abortController.signal;
+    }
     setSelectionOrder(order) {
       this.#selectionOrder = order;
     }
@@ -2317,11 +2320,21 @@
         this.#selectionOrder.push(option);
     }
     #reconcileSelectionOrder(preserved) {
-      this.#selectionOrder = this.#selectionOrder.filter((option) => preserved.has(option));
-      for (const option of this.#selectSource().selectedOptions) {
-        if (!this.#selectionOrder.includes(option))
-          this.#selectionOrder.push(option);
+      const kept = new Set;
+      const order = [];
+      for (const option of this.#selectionOrder) {
+        if (!preserved.has(option))
+          continue;
+        order.push(option);
+        kept.add(option);
       }
+      for (const option of this.#selectSource().selectedOptions) {
+        if (kept.has(option))
+          continue;
+        order.push(option);
+        kept.add(option);
+      }
+      this.#selectionOrder = order;
     }
     #forgetSelection(option) {
       const index = this.#selectionOrder.indexOf(option);
@@ -2547,10 +2560,10 @@
         return { committed: false, blockedBy: "superseded", commitEpoch: this.#commitEpoch };
       }
       if (this.isSelect && option && (option.closest("select") !== this.#selectSource() || isOptionDisabled(option))) {
-        return { committed: false, blockedBy: "superseded", commitEpoch: this.#commitEpoch };
+        return { committed: false, blockedBy: "ineligible", commitEpoch: this.#commitEpoch };
       }
       if (this.#isAtMaxItems()) {
-        return { committed: false, blockedBy: "superseded", commitEpoch: this.#commitEpoch };
+        return { committed: false, blockedBy: "capped", commitEpoch: this.#commitEpoch };
       }
       let commitEpoch = this.#commitEpoch;
       if (this.isSelect) {

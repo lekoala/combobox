@@ -27,8 +27,8 @@ The changelog highlights user-facing changes rather than listing every build, de
 ### Internal
 
 - Split the popover lifecycle into `src/picker.js` and pure row/chip DOM construction into `src/render.js`; both receive data or narrow options instead of piloting engine state.
-- Consolidated native option conversion and grouped insertion in `src/source.js`, keeping a per-rebuild group cache so grouped catalogue replacement stays linear.
-- Internal engine and `<combo-box>` state is private (`#`) and exposed through read-only getters; `abortController` is no longer public (use `disposed`).
+- Consolidated native option conversion and grouped insertion in `src/source.js`, with a per-rebuild group cache that removes repeated child scans for grouped options.
+- Internal engine and `<combo-box>` state is private (`#`) and exposed through read-only getters. `combobox.abortController` is no longer exposed: use `combobox.disposed` for lifecycle status and the read-only `combobox.signal` for cancellable work.
 - `<combo-box>` rebuilds restore the remembered selection order through an internal, declaration-stripped seam.
 
 ## [0.8.3] - 2026-11-27

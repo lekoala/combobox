@@ -611,6 +611,7 @@ test.describe("Direct reconstruction", () => {
         controls: document.querySelectorAll(".cb-control").length,
         popovers: document.querySelectorAll(".cb-popover").length,
         firstDisposed: first.disposed,
+        firstSignalAborted: first.signal.aborted,
       };
       second.dispose();
       result.ariaHidden = source.getAttribute("aria-hidden");
@@ -625,6 +626,7 @@ test.describe("Direct reconstruction", () => {
       controls: 1,
       popovers: 1,
       firstDisposed: true,
+      firstSignalAborted: true,
       ariaHidden: null,
       tabindex: null,
       leftControls: 0,

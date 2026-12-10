@@ -95,6 +95,7 @@ lifecycle controller is not part of the API.
 - `combobox.busy` is the merged view (`loading || creating`) used by rendering and navigation. A pending creation and a pending remote load are independent: whichever settles first never clears the other's state.
 - `combobox.query` is the applied search; `combobox.activeIndex`, `combobox.filteredItems` and `combobox.results` are read-only views.
 - `combobox.disposed` is true once `dispose()` ran or a replacement instance took over the source.
+- `combobox.signal` is a read-only `AbortSignal` that aborts on `dispose()`. Use it for application work that must stop with the instance; the former `abortController` field is no longer exposed.
 
 ### Lifecycle
 

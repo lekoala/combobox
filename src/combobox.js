@@ -69,7 +69,7 @@ import {
  * @typedef {Object} SelectionCommit
  * @property {boolean} committed
  * @property {number} commitEpoch
- * @property {"vetoed" | "superseded" | "disposed"} [blockedBy]
+ * @property {"vetoed" | "superseded" | "ineligible" | "capped" | "disposed"} [blockedBy]
  */
 
 /**
@@ -1339,6 +1339,17 @@ export class Combobox {
   }
 
   /**
+   * Read-only abort signal tied to this instance's lifetime. It aborts on
+   * `dispose()` and is the replacement for passing `abortController.signal`
+   * to cancellable work. The controller itself is not exposed.
+   * @public
+   * @returns {AbortSignal}
+   */
+  get signal() {
+    return this.#abortController.signal;
+  }
+
+  /**
    * Replace the remembered selection order. Internal seam for the
    * `<combo-box>` wrapper rebuild path; not part of the public API.
    * @internal
@@ -2526,10 +2537,21 @@ export class Combobox {
    * @param {Set<HTMLOptionElement>} preserved
    */
   #reconcileSelectionOrder(preserved) {
-    this.#selectionOrder = this.#selectionOrder.filter((option) => preserved.has(option));
-    for (const option of this.#selectSource().selectedOptions) {
-      if (!this.#selectionOrder.includes(option)) this.#selectionOrder.push(option);
+    // Both passes are Set-backed: reconciling a large selection must not turn
+    // a catalogue replacement into an `includes()` scan per selected option.
+    const kept = new Set();
+    const order = [];
+    for (const option of this.#selectionOrder) {
+      if (!preserved.has(option)) continue;
+      order.push(option);
+      kept.add(option);
     }
+    for (const option of this.#selectSource().selectedOptions) {
+      if (kept.has(option)) continue;
+      order.push(option);
+      kept.add(option);
+    }
+    this.#selectionOrder = order;
   }
 
   /**
@@ -2925,10 +2947,10 @@ export class Combobox {
       option &&
       (option.closest("select") !== this.#selectSource() || isOptionDisabled(option))
     ) {
-      return { committed: false, blockedBy: "superseded", commitEpoch: this.#commitEpoch };
+      return { committed: false, blockedBy: "ineligible", commitEpoch: this.#commitEpoch };
     }
     if (this.#isAtMaxItems()) {
-      return { committed: false, blockedBy: "superseded", commitEpoch: this.#commitEpoch };
+      return { committed: false, blockedBy: "capped", commitEpoch: this.#commitEpoch };
     }
 
     // Every mutating branch below replaces this with the epoch returned by
@@ -3256,8 +3278,9 @@ export class Combobox {
     if (!option) return null;
     const selection = this.#commitItemSelection(option, created, { keepQuery: token });
     if (!selection.committed) {
-      // A veto must leave no trace. A superseded intent must not remove a node
-      // the newer authority selected meanwhile.
+      // A veto, an ineligible candidate or a cap must leave no trace. A
+      // superseded intent must not remove a node the newer authority selected
+      // meanwhile.
       if (selection.blockedBy !== "superseded" || !option.selected) option.remove();
       return null;
     }

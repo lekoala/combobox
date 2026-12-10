@@ -22,7 +22,7 @@ export type LoadResult = {
 export type SelectionCommit = {
     committed: boolean;
     commitEpoch: number;
-    blockedBy?: "vetoed" | "superseded" | "disposed";
+    blockedBy?: "vetoed" | "superseded" | "ineligible" | "capped" | "disposed";
 };
 export type CreationOutcome = {
     option: HTMLOptionElement | null;
@@ -524,6 +524,14 @@ export declare class Combobox {
      * @returns {boolean}
      */
     get disposed(): boolean;
+    /**
+     * Read-only abort signal tied to this instance's lifetime. It aborts on
+     * `dispose()` and is the replacement for passing `abortController.signal`
+     * to cancellable work. The controller itself is not exposed.
+     * @public
+     * @returns {AbortSignal}
+     */
+    get signal(): AbortSignal;
     /**
      * The top-layer picker root (enhanced mode only).
      * @public
