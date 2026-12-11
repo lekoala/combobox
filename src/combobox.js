@@ -483,9 +483,9 @@ export class Combobox {
   // reopen the picker / re-trigger a remote load after a selection.
   #suppressInputEvent = false;
 
-  // Set while the engine dispatches its own value events after projecting the
-  // commit once. External/native change events still refresh the projection.
-  #suppressSourceChange = false;
+  // Engine-generated change events are tracked by identity after projecting
+  // the commit once. External/native change events still refresh the projection.
+  #sourceChangeEvents = new Set();
 
   #tokenBatchActive = false;
 
@@ -1538,8 +1538,8 @@ export class Combobox {
     if (this.isSelect) {
       this.source.addEventListener(
         "change",
-        () => {
-          if (!this.#suppressSourceChange) this.refresh();
+        (event) => {
+          if (!this.#sourceChangeEvents.has(event)) this.refresh();
         },
         { signal },
       );
@@ -1866,7 +1866,7 @@ export class Combobox {
               // A token batch already in flight owns the input while it runs;
               // blur then has no second suspended mutation to queue.
               const result = await this.#tryProcessTokens(this.#inputEl().value, { final: true });
-              if (this.#alive() && edit === this.#editEpoch && result) {
+              if (this.#alive() && edit === this.#editEpoch && this.#inputEl().value === value && result) {
                 this.#inputEl().value = result.rest;
               }
             } else if (value.trim() && this.#mayConsume(value.trim())) {
@@ -3018,16 +3018,21 @@ export class Combobox {
     // #selectItem already performed the commit and the UI transition.
     if (result.kind === "selected") return result;
 
-    // Enhanced cleanup is part of the pipeline outcome. Selection already
-    // updates the input; an event handler may have started a newer edit,
-    // selection or reset before this continuation gets to clean up.
-    if (!this.#alive() || this.#isLocked() || this.#resetPending) return result;
-    if (this.#editEpoch !== edit) return result;
+    // Enhanced cleanup is part of the pipeline outcome when the commit still
+    // owns interaction state. Even when a newer public mutation wins that
+    // cleanup, the materialized creation itself already committed and is
+    // notified; only stale preparation or disposal stays silent.
+    const finish = () => {
+      notifyCreated();
+      return result;
+    };
+    if (!this.#alive() || this.#isLocked() || this.#resetPending) return finish();
+    if (this.#editEpoch !== edit) return finish();
     // A fresh creation commits once; an idempotent match commits nothing. The
     // pipeline reported the resulting authority, so this is a plain equality.
-    if (this.#commitEpoch !== result.commitEpoch) return result;
+    if (this.#commitEpoch !== result.commitEpoch) return finish();
     const expected = result.kind === "created" ? (this.isMultiple ? "" : result.item.label) : value;
-    if (input.value !== expected) return result;
+    if (input.value !== expected) return finish();
 
     input.value = "";
     if (result.kind === "idempotent") {
@@ -3037,7 +3042,7 @@ export class Combobox {
         if (this.isMultiple) this.refresh();
         else this.hide();
       }
-      return result;
+      return finish();
     }
     if (this.isMultiple) {
       // #commitItemSelection already ran the post-commit transition: it
@@ -3048,8 +3053,7 @@ export class Combobox {
     } else {
       this.hide();
     }
-    notifyCreated();
-    return result;
+    return finish();
   }
 
   /**
@@ -3358,7 +3362,11 @@ export class Combobox {
             rest: typeof this.options.tokenize === "function" ? value : value.slice(consumedLength),
           };
         }
+        const isCurrent = this.#creationIntent(input);
         if (!(await this.#applyToken(entry.text))) {
+          // A refused token keeps its text only while the batch still owns the
+          // input. A newer public mutation invalidates the whole stale batch.
+          if (!isCurrent()) return null;
           return {
             consumed: false,
             rest: typeof this.options.tokenize === "function" ? value : value.slice(consumedLength),
@@ -3410,21 +3418,27 @@ export class Combobox {
     // the edit epoch.
     const value = this.#inputEl().value;
     const edit = this.#editEpoch;
+    const closeEpoch = this.#closeEpoch;
     const result = await this.#tryProcessTokens(value);
     if (!this.#alive() || edit !== this.#editEpoch || this.#isLocked()) return;
+    // Successful token commits keep the original text while the batch runs.
+    // Any different value is therefore a newer public mutation and owns the input.
+    if (this.#inputEl().value !== value) return;
     if (result) this.#inputEl().value = result.rest;
-    this.search(this.#inputEl().value, { show: true, reason: "input" });
+    this.search(this.#inputEl().value, { show: closeEpoch === this.#closeEpoch, reason: "input" });
   }
 
   /** @param {{ entries: Array<{ text: string, sep: string }>, rest: string }} resolved */
   async #commitEnterTokens(resolved) {
     const value = this.#inputEl().value;
     const edit = this.#editEpoch;
+    const closeEpoch = this.#closeEpoch;
     const result = await this.#tryProcessTokens(value, { final: true, resolved });
     if (!this.#alive() || edit !== this.#editEpoch || this.#isLocked()) return;
+    if (this.#inputEl().value !== value) return;
     if (result) {
       this.#inputEl().value = result.rest;
-      this.search(result.rest, { show: true, reason: "create" });
+      this.search(result.rest, { show: closeEpoch === this.#closeEpoch, reason: "create" });
     }
   }
 
@@ -3441,15 +3455,16 @@ export class Combobox {
     // nested dispatch restores the previous flag instead of clearing it, so the
     // outer synthetic event stays suppressed for its whole span.
     const previousSuppress = this.#suppressInputEvent;
-    const previousSourceSuppress = this.#suppressSourceChange;
+    const inputEvent = new Event("input", { bubbles: true });
+    const changeEvent = new Event("change", { bubbles: true });
     this.#suppressInputEvent = true;
-    this.#suppressSourceChange = true;
+    this.#sourceChangeEvents.add(changeEvent);
     try {
-      this.source.dispatchEvent(new Event("input", { bubbles: true }));
-      this.source.dispatchEvent(new Event("change", { bubbles: true }));
+      this.source.dispatchEvent(inputEvent);
+      this.source.dispatchEvent(changeEvent);
     } finally {
       this.#suppressInputEvent = previousSuppress;
-      this.#suppressSourceChange = previousSourceSuppress;
+      this.#sourceChangeEvents.delete(changeEvent);
     }
     return commitEpoch;
   }
@@ -3480,9 +3495,10 @@ export class Combobox {
   addOption(rawItem, { selected = false } = {}) {
     const option = this.#addOptionNode(rawItem, { selected });
     // A public catalogue mutation is synchronous and immediately projected.
-    // Internal creation/selection materialization uses #addOptionNode so the
-    // commit can project exactly once.
-    this.refresh();
+    // A catalogue-only addition must not overwrite the transient typed query;
+    // selecting the new option is a value mutation and uses the full projection.
+    if (selected) this.refresh();
+    else if (this.mode === "enhanced") this.#applyFilter(this.#query);
     return option;
   }
 

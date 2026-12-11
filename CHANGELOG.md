@@ -24,7 +24,10 @@ The changelog highlights user-facing changes rather than listing every build, de
 
 - A pending async creation and a pending remote load no longer clear each other's loading state. `loading` tracks the remote request, `creating` tracks the creation, and the merged `busy` view keeps the loading row (and non-navigable list) until both settle.
 - A selection started from a native `input`/`change` notification is no longer attributed to the operation that triggered the event: each commit reports the epoch its own mutation produced, so creation cleanup cannot claim a newer commit.
-- A matching option added through the public API while creation is pending is selected without emitting a false `combobox:create` notification.
+- A matching option added through the public API while creation is pending is selected without emitting a false `combobox:create` notification, and `addOption()` no longer erases the typed query that the pending creation is using in a single select.
+- A materialized creation still emits `combobox:create` when a newer selection is started from the native notification listener.
+- A newer public selection is no longer overwritten by the unprocessed remainder of a token batch that became stale, and closing the picker while a token batch is pending is not superseded by its final search.
+- A nested application `change` listener is no longer suppressed together with the engine-generated change event.
 - The `en` locale reuses the immutable engine catalog, restoring `Loading…` and the canonical curly quotes after any other locale import.
 - The syntax gate now parses `src/locales/` too, and the package gate rejects wildcard `exports`/`sideEffects` targets that match no shipped file.
 

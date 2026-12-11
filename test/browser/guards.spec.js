@@ -303,4 +303,58 @@ test.describe("State revalidated after an async guard", () => {
     });
     expect(state).toEqual({ options: [["New", true]], externalSelected: true, creates: 0, changes: 1 });
   });
+
+  test("addOption() keeps the typed single-select query used by a pending creation", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
+    const state = await page.evaluate(async () => {
+      const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const source = document.createElement("select");
+      source.innerHTML = `<option value="" selected></option>`;
+      document.body.append(source);
+      let finish;
+      let guardStarted;
+      const ready = new Promise((resolve) => {
+        guardStarted = resolve;
+      });
+      let creates = 0;
+      source.addEventListener("combobox:create", () => creates++);
+      const combo = new Combobox(source, {
+        create: true,
+        guards: {
+          add: () => {
+            guardStarted();
+            return new Promise((resolve) => (finish = resolve));
+          },
+        },
+      });
+      combo.input.focus();
+      combo.input.value = "New";
+      combo.input.dispatchEvent(new Event("input", { bubbles: true }));
+      await tick(20);
+      combo.input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await ready;
+      const external = combo.addOption({ value: "New", label: "New" });
+      const textAfterAdd = combo.input.value;
+      finish(true);
+      await tick(30);
+      const result = {
+        textAfterAdd,
+        options: [...source.options].map((option) => [option.value, option.selected]),
+        externalSelected: external.selected,
+        creates,
+      };
+      combo.dispose();
+      source.remove();
+      return result;
+    });
+    expect(state).toEqual({
+      textAfterAdd: "New",
+      options: [
+        ["", false],
+        ["New", true],
+      ],
+      externalSelected: true,
+      creates: 0,
+    });
+  });
 });

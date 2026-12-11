@@ -782,6 +782,62 @@ test.describe("Concurrent creation intents", () => {
     });
     expect(state).toEqual({ calls: 1, options: 1, selected: ["new"] });
   });
+
+  test("a newer selection during the native notification does not suppress combobox:create", async ({
+    page,
+  }) => {
+    const state = await page.evaluate(async () => {
+      const tick = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms));
+      const source = document.createElement("select");
+      source.multiple = true;
+      source.innerHTML = `<option value="x">Existing</option>`;
+      document.body.append(source);
+      let release;
+      let started;
+      const gate = new Promise((resolve) => {
+        release = resolve;
+      });
+      const ready = new Promise((resolve) => {
+        started = resolve;
+      });
+      const combo = new Combobox(source, {
+        create: async (label) => {
+          started();
+          await gate;
+          return { value: label, label };
+        },
+      });
+      let creates = 0;
+      let reentered = false;
+      source.addEventListener("combobox:create", () => creates++);
+      source.addEventListener("input", () => {
+        if (reentered) return;
+        reentered = true;
+        combo.select("x");
+      });
+      combo.input.value = "New";
+      await combo.search("New", { show: true });
+      combo.input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+      await ready;
+      release();
+      await tick();
+      await tick();
+      const result = {
+        creates,
+        selected: combo.getSelectedValues(),
+        options: [...source.options].map((option) => option.value),
+      };
+      combo.dispose();
+      source.remove();
+      return result;
+    });
+
+    expect(state.creates).toBe(1);
+    expect(state.selected).toEqual(expect.arrayContaining(["New", "x"]));
+    expect(state.options).toEqual(expect.arrayContaining(["New", "x"]));
+  });
 });
 
 test.describe("Async creation intent validity", () => {

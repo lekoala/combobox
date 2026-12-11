@@ -228,9 +228,12 @@ test.describe("explicit source synchronization contract", () => {
       const select = document.getElementById("syncs");
       const combo = Combobox.getOrCreateInstance(select);
       let renders = 0;
-      new MutationObserver(() => renders++).observe(combo.listbox, { childList: true });
+      const replaceChildren = combo.listbox.replaceChildren;
+      combo.listbox.replaceChildren = (...nodes) => {
+        renders++;
+        return replaceChildren.apply(combo.listbox, nodes);
+      };
       combo.addOption({ value: "x", label: "Standalone" });
-      await new Promise((resolve) => setTimeout(resolve, 0));
       return { renders, present: combo.filteredItems.some((item) => item.value === "x") };
     });
     expect(state.renders).toBe(1);

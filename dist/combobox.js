@@ -1097,7 +1097,7 @@
     static supported = supportsModernCombobox();
     #suppressReopen = false;
     #suppressInputEvent = false;
-    #suppressSourceChange = false;
+    #sourceChangeEvents = new Set;
     #tokenBatchActive = false;
     #creationActive = false;
     #interactionLockCount = 0;
@@ -1611,8 +1611,8 @@
         }
       }, { signal });
       if (this.isSelect) {
-        this.source.addEventListener("change", () => {
-          if (!this.#suppressSourceChange)
+        this.source.addEventListener("change", (event) => {
+          if (!this.#sourceChangeEvents.has(event))
             this.refresh();
         }, { signal });
         this.source.addEventListener("focus", () => this.#inputEl().focus(), { signal });
@@ -1853,7 +1853,7 @@
             try {
               if (this.#separatorsActive()) {
                 const result = await this.#tryProcessTokens(this.#inputEl().value, { final: true });
-                if (this.#alive() && edit === this.#editEpoch && result) {
+                if (this.#alive() && edit === this.#editEpoch && this.#inputEl().value === value && result) {
                   this.#inputEl().value = result.rest;
                 }
               } else if (value.trim() && this.#mayConsume(value.trim())) {
@@ -2596,15 +2596,19 @@
       }
       if (result.kind === "selected")
         return result;
+      const finish = () => {
+        notifyCreated();
+        return result;
+      };
       if (!this.#alive() || this.#isLocked() || this.#resetPending)
-        return result;
+        return finish();
       if (this.#editEpoch !== edit)
-        return result;
+        return finish();
       if (this.#commitEpoch !== result.commitEpoch)
-        return result;
+        return finish();
       const expected = result.kind === "created" ? this.isMultiple ? "" : result.item.label : value;
       if (input.value !== expected)
-        return result;
+        return finish();
       input.value = "";
       if (result.kind === "idempotent") {
         if (!this.#suppressReopen) {
@@ -2613,7 +2617,7 @@
           else
             this.hide();
         }
-        return result;
+        return finish();
       }
       if (this.isMultiple) {
         if (this.#suppressReopen)
@@ -2621,8 +2625,7 @@
       } else {
         this.hide();
       }
-      notifyCreated();
-      return result;
+      return finish();
     }
     #creationIntent(input) {
       const edit = this.#editEpoch;
@@ -2821,7 +2824,10 @@
               rest: typeof this.options.tokenize === "function" ? value : value.slice(consumedLength)
             };
           }
+          const isCurrent = this.#creationIntent(input);
           if (!await this.#applyToken(entry.text)) {
+            if (!isCurrent())
+              return null;
             return {
               consumed: false,
               rest: typeof this.options.tokenize === "function" ? value : value.slice(consumedLength)
@@ -2854,36 +2860,43 @@
     async#handleTokenInput() {
       const value = this.#inputEl().value;
       const edit = this.#editEpoch;
+      const closeEpoch = this.#closeEpoch;
       const result = await this.#tryProcessTokens(value);
       if (!this.#alive() || edit !== this.#editEpoch || this.#isLocked())
         return;
+      if (this.#inputEl().value !== value)
+        return;
       if (result)
         this.#inputEl().value = result.rest;
-      this.search(this.#inputEl().value, { show: true, reason: "input" });
+      this.search(this.#inputEl().value, { show: closeEpoch === this.#closeEpoch, reason: "input" });
     }
     async#commitEnterTokens(resolved) {
       const value = this.#inputEl().value;
       const edit = this.#editEpoch;
+      const closeEpoch = this.#closeEpoch;
       const result = await this.#tryProcessTokens(value, { final: true, resolved });
       if (!this.#alive() || edit !== this.#editEpoch || this.#isLocked())
         return;
+      if (this.#inputEl().value !== value)
+        return;
       if (result) {
         this.#inputEl().value = result.rest;
-        this.search(result.rest, { show: true, reason: "create" });
+        this.search(result.rest, { show: closeEpoch === this.#closeEpoch, reason: "create" });
       }
     }
     #dispatchNativeValueEvents() {
       const commitEpoch = ++this.#commitEpoch;
       const previousSuppress = this.#suppressInputEvent;
-      const previousSourceSuppress = this.#suppressSourceChange;
+      const inputEvent = new Event("input", { bubbles: true });
+      const changeEvent = new Event("change", { bubbles: true });
       this.#suppressInputEvent = true;
-      this.#suppressSourceChange = true;
+      this.#sourceChangeEvents.add(changeEvent);
       try {
-        this.source.dispatchEvent(new Event("input", { bubbles: true }));
-        this.source.dispatchEvent(new Event("change", { bubbles: true }));
+        this.source.dispatchEvent(inputEvent);
+        this.source.dispatchEvent(changeEvent);
       } finally {
         this.#suppressInputEvent = previousSuppress;
-        this.#suppressSourceChange = previousSourceSuppress;
+        this.#sourceChangeEvents.delete(changeEvent);
       }
       return commitEpoch;
     }
@@ -2895,7 +2908,10 @@
     }
     addOption(rawItem, { selected = false } = {}) {
       const option = this.#addOptionNode(rawItem, { selected });
-      this.refresh();
+      if (selected)
+        this.refresh();
+      else if (this.mode === "enhanced")
+        this.#applyFilter(this.#query);
       return option;
     }
     #addOptionNode(rawItem, { selected = false } = {}) {
