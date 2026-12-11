@@ -131,7 +131,7 @@ box.configure({
 });
 ```
 
-`createOnBlur`, multi-character separators and the asynchronous `guards.add` creation seam exist, but application-specific plugins should stay in the application.
+`createOnBlur`, multi-character separators and asynchronous preparation inside `create()` exist, but application-specific plugins should stay in the application.
 
 ## 4. Remote search: callback → promise
 

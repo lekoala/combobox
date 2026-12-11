@@ -1,25 +1,60 @@
 /**
- * Drift gate for the committed generated artifacts (dist/, custom-elements.json).
+ * Drift gate for the generated artifacts (custom-elements.json and dist).
  *
- * Run after `bun run sync`: if a fresh regeneration differs from what is
- * committed, the gate lists the offending files and prints an actionable
- * message, so a stale artifact can never silently ship. It is intentionally
- * part of `verify`/CI and not the daily `check`, because a source edit
- * mid-task legitimately produces temporary drift.
+ * Guarantee: the artifacts on disk are exactly what the current sources
+ * build. The gate fingerprints them, runs `bun run sync`, and fingerprints
+ * them again; any added, removed or changed file means they were stale.
+ * It never reads Git, so its result does not depend on what is committed.
+ *
+ * In CI the working tree is the commit, so the same gate also proves that
+ * the committed artifacts match the committed sources.
+ *
+ * A failure leaves the regenerated artifacts in place: review them and
+ * commit them with the source change that produced them.
  */
+
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
 
-const dirty = execFileSync("git", ["status", "--porcelain", "--", "dist", "custom-elements.json"], {
-  encoding: "utf8",
-})
-  .split(/\r?\n/)
-  .map((line) => line.trim())
-  .filter(Boolean);
+const root = join(import.meta.dirname, "..");
+const artifacts = ["custom-elements.json", "dist"];
 
-if (dirty.length) {
-  console.error("Generated artifacts are out of date. Run `bun run sync` and commit the result:");
-  for (const line of dirty) console.error(`  ${line}`);
+/** @param {string} path @param {Map<string, string>} into */
+function fingerprint(path, into) {
+  if (!existsSync(path)) return into;
+  if (statSync(path).isDirectory()) {
+    for (const entry of readdirSync(path)) fingerprint(join(path, entry), into);
+  } else {
+    const hash = createHash("sha256").update(readFileSync(path)).digest("hex");
+    into.set(relative(root, path).replaceAll("\\", "/"), hash);
+  }
+  return into;
+}
+
+const snapshot = () => {
+  const files = new Map();
+  for (const artifact of artifacts) fingerprint(join(root, artifact), files);
+  return files;
+};
+
+const before = snapshot();
+execFileSync("bun", ["run", "sync"], { cwd: root, stdio: "inherit" });
+const after = snapshot();
+
+const drift = [];
+for (const [file, hash] of after) {
+  if (!before.has(file)) drift.push(`added    ${file}`);
+  else if (before.get(file) !== hash) drift.push(`changed  ${file}`);
+}
+for (const file of before.keys()) if (!after.has(file)) drift.push(`removed  ${file}`);
+
+if (drift.length) {
+  console.error("Generated artifacts did not match the current sources. They are now regenerated:");
+  for (const line of drift.sort()) console.error(`  ${line}`);
+  console.error("Review them and commit them with the source change.");
   process.exit(1);
 }
 
-console.log("generated artifacts in sync");
+console.log(`generated artifacts match the current sources (${after.size} files)`);

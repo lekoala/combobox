@@ -7,7 +7,7 @@ test.describe("Empty separator segments", () => {
     test.skip(!(await modernSupported(page)), "Modern Popover support is required");
   });
 
-  for (const refusal of ["maxItems", "guard", "veto", "none"]) {
+  for (const refusal of ["maxItems", "create", "veto", "none"]) {
     test(`empty segments preserve exact remaining text on ${refusal}`, async ({ page }) => {
       const state = await page.evaluate(async (refusal) => {
         const source = document.getElementById("tags");
@@ -17,10 +17,9 @@ test.describe("Empty separator segments", () => {
             if (event.detail.item.value === "beta") event.preventDefault();
           });
         const combo = new Combobox(source, {
-          create: true,
+          create: (label) => (refusal === "create" && label === "beta" ? null : { value: label, label }),
           separators: [","],
           maxItems: refusal === "maxItems" || refusal === "none" ? 1 : 0,
-          guards: { add: ({ label }) => refusal !== "guard" || label !== "beta" },
         });
         combo.input.value = refusal === "none" ? ",,alpha,,," : ",,alpha,,beta,";
         combo.input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -42,7 +41,7 @@ test.describe("Custom tokens and creation batches", () => {
     test.skip(!(await modernSupported(page)), "Modern Popover support is required");
   });
 
-  for (const refusal of ["guard", "maxItems"]) {
+  for (const refusal of ["create", "maxItems"]) {
     test(`a transforming custom tokenizer retains original input on partial ${refusal} refusal`, async ({
       page,
     }) => {
@@ -51,10 +50,9 @@ test.describe("Custom tokens and creation batches", () => {
         source.multiple = true;
         document.body.append(source);
         const combo = new Combobox(source, {
-          create: true,
+          create: (label) => (label === "beta" ? null : { value: label, label }),
           separators: [";"],
           maxItems: refusal === "maxItems" ? 1 : 0,
-          guards: { add: ({ label }) => label !== "beta" },
           tokenize: () => ({ tokens: ["alpha", "beta"], rest: "draft" }),
         });
         const original = '"ALPHA"; "BETA"; draft';
@@ -120,8 +118,8 @@ test.describe("Custom tokens and creation batches", () => {
       });
       const combo = new Combobox(source, {
         separators: [";"],
-        guards: { add: ({ label }) => label !== "blocked" },
         create: async (label) => {
+          if (label === "blocked") return null;
           if (label === "first") {
             started();
             await pending;
@@ -690,6 +688,51 @@ test.describe("Single-flight and vetoed tokens", () => {
     expect(state).toEqual({ text: "A,B,C,", selected: [], options: ["A"] });
   });
 
+  test("a clear committed between async token continuations ends the batch authority", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), MODERN);
+    const state = await page.evaluate(async () => {
+      const tick = (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms));
+      const form = document.createElement("form");
+      form.innerHTML = `<select name="choice" multiple></select>`;
+      document.body.append(form);
+      const select = form.querySelector("select");
+      const combo = Combobox.getOrCreateInstance(select, {
+        create: (label) => Promise.resolve({ value: label, label }),
+        separators: [","],
+      });
+      let reentered = false;
+      select.addEventListener("change", () => {
+        if (reentered) return;
+        reentered = true;
+        // Alpha's commit finishes several Promise reactions before the batch
+        // resumes beta. Land the public clear exactly in that gap: scheduling
+        // it earlier is absorbed by alpha's own epoch check, scheduling it
+        // later starts beta first.
+        const scheduleClear = (remaining) => {
+          if (!remaining) {
+            combo.clear();
+            return;
+          }
+          queueMicrotask(() => scheduleClear(remaining - 1));
+        };
+        scheduleClear(5);
+      });
+      combo.input.value = "A,B,C,";
+      combo.input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      await tick();
+      const result = {
+        text: combo.input.value,
+        selected: combo.getSelectedValues(),
+        options: [...select.options].map((option) => option.value),
+      };
+      combo.dispose();
+      form.remove();
+      return result;
+    });
+
+    expect(state).toEqual({ text: "A,B,C,", selected: [], options: ["A"] });
+  });
+
   test("closing the picker while a token batch is pending is not superseded by its final search", async ({
     page,
   }) => {
@@ -778,6 +821,27 @@ test.describe("Synchronous local tokenization", () => {
       return immediate;
     });
     expect(state).toEqual({ selected: ["A", "B"], text: "rest", readOnly: false });
+  });
+
+  test("an already-selected token is consumed at maxItems", async ({ page }) => {
+    await setup(page, "/test/fixtures/elements.html");
+    test.skip(!(await modernSupported(page)), "Modern Popover support is required");
+    const state = await page.evaluate(() => {
+      const select = document.createElement("select");
+      select.multiple = true;
+      select.innerHTML = `<option value="A" selected>A</option>`;
+      document.body.append(select);
+      const combo = new Combobox(select, { create: true, separators: [","], maxItems: 1 });
+      combo.input.value = "A,rest";
+      combo.input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      const immediate = {
+        selected: Array.from(select.selectedOptions, (option) => option.value),
+        text: combo.input.value,
+      };
+      select.remove();
+      return immediate;
+    });
+    expect(state).toEqual({ selected: ["A"], text: "rest" });
   });
 
   test("an already-selected token does not consume the trailing draft", async ({ page }) => {

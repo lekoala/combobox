@@ -253,18 +253,16 @@ focus to the field. The team badges sit below the field through CSS. The picker
 is still anchored to the whole control, including the badge row. In fallback
 mode the original datalist and multiple select provide the native interaction.
 
-## UC8b — Creation guards + application-owned confirmations
+## UC8b — Creation confirmation + application-owned destructive confirmations
 
 Real application requirement: an email list must not combine `mr.x` and `ms.x`, and destructive actions need a confirmation dialog without blocking the renderer.
 
-Creation still has an explicit async authorization seam:
+Creation keeps asynchronous authorization inside its preparation callback:
 
 ```js
-guards: {
-  add: async ({ label }, ctx) => {
-    if (exclusivePair(label)) return false;      // voluntary refusal
-    return confirmDialog(`Add ${label}?`);       // cancel resolves false
-  },
+create: async (label) => {
+  if (exclusivePair(label)) return null;          // voluntary refusal
+  return (await confirmDialog(`Add ${label}?`)) ? true : null;
 }
 ```
 
@@ -312,14 +310,14 @@ source.addEventListener("combobox:beforeclear", (event) => {
 When the trigger is application-owned (for example an external **Clear all**
 button), the even simpler form is `if (await confirmDialog("Clear all?")) combo.clear()`.
 
-### Scope: creation is guarded, selecting an existing option is not
+### Scope: creation is prepared, selecting an existing option is not
 
-`guards.add` runs **only for a brand-new item** in the typed creation pipeline —
-an existing native or transient match is selected before any guard runs. The
-exclusive-pair rule above blocks *creating* `ms.x`, but picking an existing
-`ms.x` from the list still bypasses it. Programmatic
+The `create()` callback runs **only for a brand-new item** in the typed
+creation pipeline — an existing native or transient match is selected before
+any creation starts. The exclusive-pair rule above blocks *creating* `ms.x`,
+but picking an existing `ms.x` from the list still bypasses it. Programmatic
 `select({ value, label })` is an explicit application mutation/external-create
-seam and never runs the guard either.
+seam and never runs the typed creation callback either.
 
 For a rule that must block **every** addition, use the synchronous
 `combobox:beforeselect` event, which fires on the native source before any
@@ -335,26 +333,26 @@ source.addEventListener("combobox:beforeselect", (event) => {
 A rule that needs an **async confirmation covering selection too** follows the
 same application-owned veto-and-retry shape as removal: cancel the first
 `beforeselect`, confirm, then retry `select()`. A user cancelling a confirmation
-dialog must resolve `false`, never reject.
+dialog must resolve `null`/`false`, never reject.
 
 Requirements:
 
-- `false` refuses creation and mutates nothing;
-- a rejected promise is an application error surfaced as `combobox:guarderror`, never silently treated as `false`;
+- a falsy creation result refuses creation and mutates nothing;
+- a rejected promise is an application error surfaced as `combobox:createerror`, never silently treated as refusal;
 - `before*` events stay synchronous and cancellation-only;
-- tokenized/pasted batches apply `guards.add` per token, in order;
+- tokenized/pasted batches run the same creation pipeline per token, in order;
 - removal and clearing commit synchronously once application confirmation allows them.
 
 ### Fallback
 
-The fallback Add input runs the same create pipeline (`guards.add`,
-`combobox:beforecreate`, `createerror`), the same existing-match resolution,
+The fallback Add input runs the same create pipeline (`combobox:beforecreate`,
+`create()` preparation, `createerror`), the same existing-match resolution,
 and the same `combobox:beforeselect` gate on selection.
 
 ### Tests
 
-- creation guard semantics and application-owned remove/clear confirmations: `test/browser/guards.spec.js`;
-- fallback create/guard parity: `test/browser/fallback.spec.js`.
+- creation preparation semantics and application-owned remove/clear confirmations: `test/browser/confirmation.spec.js`;
+- fallback create parity: `test/browser/fallback.spec.js`.
 
 ## UC9 — Explicit selection order
 

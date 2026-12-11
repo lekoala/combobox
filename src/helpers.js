@@ -194,7 +194,7 @@ export function toItem(raw, fields = null) {
  * Parse the pipe-delimited separator attribute into an array of full
  * separator strings. `null`/empty values yield no separators.
  *
- * @param {string | string[] | null | undefined} raw
+ * @param {string | readonly string[] | null | undefined} raw
  * @returns {string[]}
  */
 export function parseSeparators(raw) {
@@ -214,7 +214,7 @@ export function parseSeparators(raw) {
  * text (the incomplete token that must stay in the input).
  *
  * @param {string | null | undefined} input
- * @param {string | string[] | null | undefined} separators
+ * @param {string | readonly string[] | null | undefined} separators
  * @returns {SplitResult}
  */
 export function splitTokens(input, separators) {
@@ -223,7 +223,7 @@ export function splitTokens(input, separators) {
 
 /**
  * Compile separators once; the returned splitter has no mutable input state.
- * @param {string | string[] | null | undefined} separators
+ * @param {string | readonly string[] | null | undefined} separators
  * @returns {(input: string | null | undefined) => SplitResult}
  */
 export function prepareTokenSplitter(separators) {

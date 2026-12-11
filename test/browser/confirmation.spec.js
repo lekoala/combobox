@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { modernSupported, setup } from "./helpers.js";
 
-test.describe("Guard decisions", () => {
+test.describe("Creation preparation decisions", () => {
   const FEATURES = "/test/fixtures/features.html";
 
   function control(id) {
@@ -12,12 +12,11 @@ test.describe("Guard decisions", () => {
     await setup(page, FEATURES);
   });
 
-  test("guards.add: refusal blocks creation, allowance creates", async ({ page }) => {
+  test("a create callback refusal blocks creation and an item result creates", async ({ page }) => {
     test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
     await page.evaluate(() => {
       Combobox.getOrCreateInstance(document.getElementById("tags"), {
-        create: true,
-        guards: { add: ({ label }) => label !== "nope" },
+        create: (label) => (label === "nope" ? null : { value: label, label }),
       });
     });
 
@@ -41,17 +40,14 @@ test.describe("Guard decisions", () => {
     expect(states.selected).toContain("plum");
   });
 
-  test("guards.add gates new items only, never existing matches", async ({ page }) => {
+  test("the create callback runs for new items only, never existing matches", async ({ page }) => {
     test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
     await page.evaluate(() => {
-      window.guardCalls = [];
+      window.createCalls = [];
       Combobox.getOrCreateInstance(document.getElementById("tags"), {
-        create: true,
-        guards: {
-          add: ({ label }) => {
-            window.guardCalls.push(label);
-            return true;
-          },
+        create: (label) => {
+          window.createCalls.push(label);
+          return { value: label, label };
         },
       });
     });
@@ -61,49 +57,91 @@ test.describe("Guard decisions", () => {
     await input.press("Enter");
     await page.waitForTimeout(40);
     const afterExisting = await page.evaluate(() => ({
-      guardCalls: [...window.guardCalls],
+      createCalls: [...window.createCalls],
       selected: Array.from(document.getElementById("tags").selectedOptions, (o) => o.value),
     }));
 
     await input.fill("Apple");
     await input.press("Enter");
     await page.waitForTimeout(40);
-    const afterSelected = await page.evaluate(() => [...window.guardCalls]);
+    const afterSelected = await page.evaluate(() => [...window.createCalls]);
 
     await input.fill("Kiwi");
     await input.press("Enter");
     await page.waitForTimeout(40);
     const afterCreate = await page.evaluate(() => ({
-      guardCalls: [...window.guardCalls],
+      createCalls: [...window.createCalls],
       values: Array.from(document.getElementById("tags").options, (o) => o.value),
       selected: Array.from(document.getElementById("tags").selectedOptions, (o) => o.value),
     }));
 
-    // Selecting an existing option and accepting an already-selected match
-    // are not additions: only the brand-new item reaches guards.add.
-    expect(afterExisting.guardCalls).toEqual([]);
+    expect(afterExisting.createCalls).toEqual([]);
     expect(afterExisting.selected).toEqual(["1", "2"]);
     expect(afterSelected).toEqual([]);
-    expect(afterCreate.guardCalls).toEqual(["Kiwi"]);
+    expect(afterCreate.createCalls).toEqual(["Kiwi"]);
     expect(afterCreate.values).toContain("Kiwi");
     expect(afterCreate.selected).toContain("Kiwi");
   });
 
-  test("guards.add rejection surfaces guarderror with zero unhandled rejections", async ({ page }) => {
+  test("beforecreate runs before preparation and can cancel it synchronously", async ({ page }) => {
     test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
     const state = await page.evaluate(async () => {
       const select = document.getElementById("tags");
-      const guardErrors = [];
+      const order = [];
+      let creates = 0;
+      let prevent = false;
+      select.addEventListener("combobox:beforecreate", (event) => {
+        order.push("beforecreate");
+        if (prevent) event.preventDefault();
+      });
+      const combo = Combobox.getOrCreateInstance(select, {
+        create: (label) => {
+          creates++;
+          order.push("create");
+          return { value: label, label };
+        },
+      });
+      const typeAndEnter = (value) => {
+        combo.input.value = value;
+        combo.input.dispatchEvent(new Event("input", { bubbles: true }));
+        combo.input.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+        );
+      };
+      combo.input.focus();
+      typeAndEnter("plum");
+      prevent = true;
+      typeAndEnter("pear");
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return {
+        order,
+        creates,
+        input: combo.input.value,
+        hasPlum: Array.from(select.options, (option) => option.value).includes("plum"),
+      };
+    });
+    expect(state).toEqual({
+      order: ["beforecreate", "create", "beforecreate"],
+      creates: 1,
+      input: "pear",
+      hasPlum: true,
+    });
+  });
+
+  test("create rejection surfaces createerror with zero unhandled rejections", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
+    const state = await page.evaluate(async () => {
+      const select = document.getElementById("tags");
+      const createErrors = [];
       const unhandled = [];
       window.addEventListener("unhandledrejection", (event) =>
         unhandled.push(event.reason?.message ?? String(event.reason)),
       );
-      select.addEventListener("combobox:guarderror", (event) =>
-        guardErrors.push({ guard: event.detail.guard, message: event.detail.error.message }),
+      select.addEventListener("combobox:createerror", (event) =>
+        createErrors.push(event.detail.error.message),
       );
       const combo = Combobox.getOrCreateInstance(select, {
-        create: true,
-        guards: { add: async () => Promise.reject(new Error("app boom")) },
+        create: async () => Promise.reject(new Error("app boom")),
       });
       const input = combo.input;
       input.focus();
@@ -112,13 +150,13 @@ test.describe("Guard decisions", () => {
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
       await new Promise((resolve) => setTimeout(resolve, 40));
       return {
-        guardErrors,
+        createErrors,
         unhandled,
         selected: Array.from(select.selectedOptions, (o) => o.value),
         hasPlum: Array.from(select.options, (o) => o.value).includes("plum"),
       };
     });
-    expect(state.guardErrors).toEqual([{ guard: "add", message: "app boom" }]);
+    expect(state.createErrors).toEqual(["app boom"]);
     expect(state.unhandled).toEqual([]);
     expect(state.selected).toEqual(["1"]);
     expect(state.hasPlum).toBe(false);
@@ -177,12 +215,12 @@ test.describe("Application-owned confirmation", () => {
   });
 });
 
-test.describe("State revalidated after an async guard", () => {
+test.describe("State revalidated after async creation", () => {
   test.beforeEach(async ({ page }) => {
     await setup(page, "/test/fixtures/identity.html");
   });
 
-  test("an add guard selects a matching option that appeared meanwhile instead of creating a twin", async ({
+  test("an async creation selects a matching option that appeared meanwhile instead of creating a twin", async ({
     page,
   }) => {
     test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
@@ -197,8 +235,7 @@ test.describe("State revalidated after an async guard", () => {
       source.addEventListener("combobox:create", () => creates++);
       source.addEventListener("change", () => changes++);
       const combo = new Combobox(source, {
-        create: true,
-        guards: { add: () => new Promise((resolve) => (finish = resolve)) },
+        create: () => new Promise((resolve) => (finish = resolve)),
       });
       combo.input.focus();
       combo.input.value = "New";
@@ -230,19 +267,16 @@ test.describe("State revalidated after an async guard", () => {
       source.innerHTML = `<option value="" selected></option>`;
       document.body.append(source);
       let finish;
-      let guardStarted;
+      let createStarted;
       const ready = new Promise((resolve) => {
-        guardStarted = resolve;
+        createStarted = resolve;
       });
       let creates = 0;
       source.addEventListener("combobox:create", () => creates++);
       const combo = new Combobox(source, {
-        create: true,
-        guards: {
-          add: () => {
-            guardStarted();
-            return new Promise((resolve) => (finish = resolve));
-          },
+        create: () => {
+          createStarted();
+          return new Promise((resolve) => (finish = resolve));
         },
       });
       combo.input.focus();

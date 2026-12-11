@@ -81,7 +81,7 @@ export function shouldLoadRemote(combobox, query) {
  * the candidate items for `query` and return the ordered result store. The
  * caller assigns `filteredItems` and owns rendering/active-option handling.
  * @param {import("./combobox.js").Combobox} combobox
- * @param {import("./helpers.js").ComboboxItem[]} items
+ * @param {readonly import("./helpers.js").ComboboxItem[]} items
  * @param {string} query
  * @returns {import("./helpers.js").ComboboxItem[]}
  */
@@ -115,7 +115,7 @@ export function computeFilteredItems(combobox, items, query) {
  * `0` means no cap. A loading or error row replaces the list, so nothing is
  * navigable then: the active index must designate an option actually rendered.
  * @param {import("./combobox.js").Combobox} combobox
- * @returns {import("./helpers.js").ComboboxItem[]}
+ * @returns {readonly import("./helpers.js").ComboboxItem[]}
  */
 export function visibleItemsFor(combobox) {
   if (combobox.busy || combobox.loadError) return [];

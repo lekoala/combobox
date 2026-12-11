@@ -128,8 +128,8 @@
       <code>absolute</code>, an explicit optimization for references known to
       move with root-page scrolling — a stuck sticky anchor does not, so the
       picker visibly trails until JavaScript repositions it. No layout
-      inference is performed. The value is read once per opening; a change
-      while open applies to the next opening.
+      inference is performed. The value belongs to the construction-time
+      configuration snapshot and stays fixed while an opening is active.
     </p>
 
     <div class="toolbar" id="toolbar">

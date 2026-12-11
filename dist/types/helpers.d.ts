@@ -147,10 +147,10 @@ export declare function toItem(raw: any, fields?: ItemFields | null): ComboboxIt
  * Parse the pipe-delimited separator attribute into an array of full
  * separator strings. `null`/empty values yield no separators.
  *
- * @param {string | string[] | null | undefined} raw
+ * @param {string | readonly string[] | null | undefined} raw
  * @returns {string[]}
  */
-export declare function parseSeparators(raw: string | string[] | null | undefined): string[];
+export declare function parseSeparators(raw: string | readonly string[] | null | undefined): string[];
 /**
  * Split `input` by the longest matching separators.
  * Returns `{ done: [{ text, sep }], rest }`: `done` holds complete tokens
@@ -158,16 +158,16 @@ export declare function parseSeparators(raw: string | string[] | null | undefine
  * text (the incomplete token that must stay in the input).
  *
  * @param {string | null | undefined} input
- * @param {string | string[] | null | undefined} separators
+ * @param {string | readonly string[] | null | undefined} separators
  * @returns {SplitResult}
  */
-export declare function splitTokens(input: string | null | undefined, separators: string | string[] | null | undefined): SplitResult;
+export declare function splitTokens(input: string | null | undefined, separators: string | readonly string[] | null | undefined): SplitResult;
 /**
  * Compile separators once; the returned splitter has no mutable input state.
- * @param {string | string[] | null | undefined} separators
+ * @param {string | readonly string[] | null | undefined} separators
  * @returns {(input: string | null | undefined) => SplitResult}
  */
-export declare function prepareTokenSplitter(separators: string | string[] | null | undefined): (input: string | null | undefined) => SplitResult;
+export declare function prepareTokenSplitter(separators: string | readonly string[] | null | undefined): (input: string | null | undefined) => SplitResult;
 /**
  * Rank items by a score function with a stable tiebreak on the original
  * relative order. `score(item, index) => number | false | null`:

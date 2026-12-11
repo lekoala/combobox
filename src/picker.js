@@ -123,8 +123,8 @@ export class Picker {
   }
 
   /**
-   * Place the open picker in the frozen coordinate space. Never re-resolves
-   * `coordinateSpace`: a change while open applies to the next opening.
+   * Place the open picker in the frozen coordinate space. `coordinateSpace`
+   * is fixed for the opening it starts and is never re-resolved.
    * @returns {boolean}
    */
   position() {

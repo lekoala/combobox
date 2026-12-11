@@ -33,18 +33,18 @@ export declare function shouldLoadRemote(combobox: import("./combobox.js").Combo
  * the candidate items for `query` and return the ordered result store. The
  * caller assigns `filteredItems` and owns rendering/active-option handling.
  * @param {import("./combobox.js").Combobox} combobox
- * @param {import("./helpers.js").ComboboxItem[]} items
+ * @param {readonly import("./helpers.js").ComboboxItem[]} items
  * @param {string} query
  * @returns {import("./helpers.js").ComboboxItem[]}
  */
-export declare function computeFilteredItems(combobox: import("./combobox.js").Combobox, items: import("./helpers.js").ComboboxItem[], query: string): import("./helpers.js").ComboboxItem[];
+export declare function computeFilteredItems(combobox: import("./combobox.js").Combobox, items: readonly import("./helpers.js").ComboboxItem[], query: string): import("./helpers.js").ComboboxItem[];
 /**
  * `maxOptions` is a rendering cap only: the result store (`filteredItems`) may
  * be large, but at most `maxOptions` options are ever rendered/navigated.
  * `0` means no cap. A loading or error row replaces the list, so nothing is
  * navigable then: the active index must designate an option actually rendered.
  * @param {import("./combobox.js").Combobox} combobox
- * @returns {import("./helpers.js").ComboboxItem[]}
+ * @returns {readonly import("./helpers.js").ComboboxItem[]}
  */
-export declare function visibleItemsFor(combobox: import("./combobox.js").Combobox): import("./helpers.js").ComboboxItem[];
+export declare function visibleItemsFor(combobox: import("./combobox.js").Combobox): readonly import("./helpers.js").ComboboxItem[];
 //# sourceMappingURL=results.d.ts.map

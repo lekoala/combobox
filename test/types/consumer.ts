@@ -17,13 +17,10 @@ const options: ComboboxOptions = {
   chipClass: "badge primary",
   match: "fuzzy",
   maxItems: 3,
-  create: true,
-  guards: {
-    async add({ label }, { input, signal }) {
-      void input;
-      void signal;
-      return label.length > 0;
-    },
+  create: async (label, { input, signal }) => {
+    void input;
+    void signal;
+    return label.length > 0;
   },
   async load(query, { signal, cursor, source, input, combobox }) {
     void source;
@@ -38,6 +35,10 @@ const options: ComboboxOptions = {
 const select = document.querySelector("select") as HTMLSelectElement;
 Combobox.setDefaultChipClass("badge primary");
 const combo = new Combobox(select, options);
+// @ts-expect-error resolved options are a frozen construction-time snapshot
+combo.options.maxItems = 4;
+// @ts-expect-error resolved separator arrays are read-only
+combo.options.separators.push(";");
 void combo.setQuery("doctor", { show: true });
 void combo.clearQuery();
 const removed: boolean = combo.remove("react");

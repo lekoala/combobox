@@ -49,14 +49,14 @@ The main browser topics are:
 
 | Topic | Suites |
 |---|---|
-| Creation and token input | `creation`, `guards`, `tokenization` |
+| Creation and token input | `creation`, `confirmation`, `tokenization` |
 | Native values and forms | `selection`, `identity`, `order`, `forms`, `limits`, `events` |
 | Catalogue and data | `catalogue`, `item-mapping`, `sync`, `remote`, `groups` |
 | Public API and enhancement | `api-contract`, `init`, `lifecycle`, `combobox-element`, `declarative`, `fallback` |
 | Native controls and browser integration | `input-datalist`, `disabled`, `readonly`, `autofill` |
 | Accessibility and language | `accessibility`, `aria`, `i18n`, `forced-colors`, `reduced-motion` |
 | Filtering and search | `beforefilter`, `filter-modes`, `fuzzy` |
-| Picker interaction | `picker-keyboard`, `keyboard-tab`, `touch`, `popover-dialog`, `toggle-selected` |
+| Picker interaction | `picker-keyboard`, `keyboard-tab`, `touch`, `popover-dialog`, `toggle-selected`, `projection` |
 | Chips | `chips-keyboard`, `chips-remove`, `chip-class` |
 | Placement and presentation | `coordinate-space`, `layout`, `css-polish`, `rtl`, `placeholder`, `titles` |
 | Documentation and security | `docs-recipe`, `xss` |
@@ -75,13 +75,13 @@ boundary appears, and keep the covering file next to it.
 
 | Transition | Invariant | Suites |
 |---|---|---|
-| Newer edit / selection while guard or create is pending | Stale intent commits nothing and emits nothing | `creation`, `guards` |
-| Effective `form.reset()` while search/create is pending | Reset invalidates every pending value intent, even at identical selection | `forms`, `creation`, `guards`, `remote` |
+| Newer edit / selection while async creation is pending | Stale intent commits nothing and emits nothing | `creation`, `confirmation` |
+| Effective `form.reset()` while search/create is pending | Reset invalidates every pending value intent, even at identical selection | `forms`, `creation`, `confirmation`, `remote` |
 | `preventDefault()` on reset | Nothing is invalidated; the pending operation may still commit | `forms` |
 | Two creation intents (Enter/Tab/blur/Add/token) | One operation runs; a repeated intent is ignored rather than queued | `creation`, `fallback`, `tokenization` |
-| `dispose()` during create/load | No mutation, no late `guarderror`/`createerror`/`loaderror`/`select` | `lifecycle`, `creation`, `guards`, `remote` |
+| `dispose()` during create/load | No mutation, no late `createerror`/`loaderror`/`select` | `lifecycle`, `creation`, `confirmation`, `remote` |
 | Rebuild (`configure`/`upgrade`) while an operation is pending | Transient intent dropped; native selection and explicit order preserved | `lifecycle`, `combobox-element`, `declarative` |
-| Public value/catalogue mutation during an await | Result never overwrites newer native state; a matching option added through `addOption()` is selected instead of a twin | `sync`, `catalogue`, `guards`, `creation` |
+| Public value/catalogue mutation during an await | Result never overwrites newer native state; a matching option added through `addOption()` is selected instead of a twin | `sync`, `catalogue`, `confirmation`, `creation` |
 | Reset vs external native `selected` change | Native state re-read at the authority boundary, not inferred from the IDL property | `forms`, `sync` |
 | Duplicate values / labels | Every selection, chip, `remove` and `move` keys on the exact option identity | `identity`, `order`, `chips-remove`, `selection` |
 | `data-filtered` vs authored option markers | Only `data-filtered` is written and exactly restored; active row stays in ARIA | `picker-keyboard`, `lifecycle`, `filter-modes` |
@@ -110,7 +110,7 @@ Prior-art lessons this pan closes: source-mutation updates, label focus and orig
 Run on every browser with fallback forced even when modern APIs exist.
 
 Coverage: `test/browser/fallback.spec.js` (auto enhanced/fallback per engine,
-forced fallback and creation/guard parity), `forms.spec.js` (native submission)
+forced fallback and creation parity), `forms.spec.js` (native submission)
 and `test/dist/smoke.spec.js` (`?native=1`).
 
 - [x] input+datalist remains native and named (untouched fallback path).
@@ -119,7 +119,7 @@ and `test/dist/smoke.spec.js` (`?native=1`).
 - [x] no `.cb-popover` custom picker is created.
 - [x] creatable select gets unnamed fallback input and Add button only.
 - [x] fallback create selects existing option rather than duplicating it (value **or** label, matching the enhanced picker).
-- [x] fallback create/createFilter/guards receive the real Add input on their context (`fallback.spec.js`), never a null input.
+- [x] fallback create/createFilter receive the real Add input on their context (`fallback.spec.js`), never a null input.
 - [x] fallback create can materialize async `{value,label}`.
 - [x] fallback create respects createFilter/maxItems.
 - [x] fallback `dispose()` removes only fallback enhancement.
@@ -189,8 +189,8 @@ Prior-art regressions cover preserving original option elements and disabled opt
 - [x] programmatic `select/remove/clear` follows same contract (`events.spec.js`: each emits exactly one `input` then one `change`).
 - [x] custom `before*` events are cancellable (`picker-keyboard.spec.js` beforeopen/beforeclose, `creation.spec.js`/`events.spec.js` beforecreate/beforeremove/beforeclear, `filter-modes.spec.js`/`beforefilter.spec.js`).
 - [x] after events do not fire when cancelled (asserted in the same `before*` cancel tests).
-- [x] event detail contains item/query/context expected (`order.spec.js` reorder payload, `beforefilter.spec.js` query/context, `guards.spec.js`/`creation.spec.js` guarderror/createerror payloads).
-- [x] create/load error events expose error without unhandled state corruption (`combobox:createerror`, `combobox:loaderror`, `combobox:guarderror` in `creation.spec.js`/`guards.spec.js`/`remote.spec.js`).
+- [x] event detail contains item/query/context expected (`order.spec.js` reorder payload, `beforefilter.spec.js` query/context, `confirmation.spec.js`/`creation.spec.js` createerror payloads).
+- [x] create/load error events expose error without unhandled state corruption (`combobox:createerror` and `combobox:loaderror` in `creation.spec.js`/`confirmation.spec.js`/`remote.spec.js`).
 
 The event suite verifies `input` before `change`, single firing, disabled values and no event when the value is unchanged.
 
@@ -286,15 +286,15 @@ Prior-art tag coverage addresses trim/null, duplicate matching, tag insertion an
 
 Tokenizer coverage must include the “a refused token must not cut the remaining term” and quoted-token cases.
 
-## M. Clear / remove / guards
+## M. Clear / remove / confirmations
 
 - [x] clear single (covered by the `forms.spec.js` required-validity clear test).
-- [x] clear multiple through application-owned confirmation (`guards.spec.js`).
+- [x] clear multiple through application-owned confirmation (`confirmation.spec.js`).
 - [x] beforeclear cancellation (`events.spec.js`).
 - [x] beforeremove cancellation (`events.spec.js`).
 - [x] clear does not remove disabled selections unless policy explicitly allows it (`selection.spec.js` `mixedclear` case).
 - [x] external clear button can call API without DOM hacks (`selection.spec.js`, fixture-bound `#ext-clear`).
-- [x] async creation confirmation gets dedicated tests (`guards.add` refusals and rejections, `guards.spec.js`); remove/clear confirmations are application-owned veto-and-retry paths.
+- [x] async creation confirmation gets dedicated tests (falsy results and rejections, `confirmation.spec.js`); remove/clear confirmations are application-owned veto-and-retry paths.
 
 ## N. Selection order
 
@@ -349,6 +349,10 @@ These mirror the concrete DOM-change regression scenarios captured in REFERENCES
 - [x] ordered mode serializes intended order (`order.spec.js` ordered FormData with repeated entries).
 
 Prior-art validation coverage: required-state transitions and input-pattern validation.
+
+## Q2. Projection ownership
+
+- [x] local selection, local creation, removal, `refresh()` and local search each produce one list projection, with chips repainted only by value mutations; the post-selection `filter` notification precedes native `input`/`change`; async creation repaints once after preparation; selection supersedes a pending remote search without repainting a synchronous application `applyFilter()`; sync/async blur creation finalizes once and cannot hide over a newer change-listener mutation (`projection.spec.js`).
 
 ## R. Accessibility state
 
@@ -406,7 +410,7 @@ Prior-art security corpora cover original values, group labels, option labels/va
 - [x] open pickers follow scroll/resize updates through `@lekoala/floating` (`layout.spec.js`: the picker stays attached to its reference after a page scroll).
 - [x] the main demo's in-flow pickers follow root scrolling before the next placement update and still select into the native source (`test/dist/demo.spec.js`).
 - [x] touch taps activate picker rows and remove chips in Chromium and WebKit while the filter keeps focus during multiple selection (`touch.spec.js`).
-- [x] coordinate space resolves once per opening (`coordinate-space.spec.js`): the default is viewport + fixed, explicit `document` uses document + absolute, invalid values fall back to `viewport`. Layout is never inferred; a change while open applies on the next opening.
+- [x] coordinate space resolves once per opening (`coordinate-space.spec.js`): the default is viewport + fixed, explicit `document` uses document + absolute, invalid values fall back to `viewport`. Layout is never inferred; configuration is a construction-time snapshot.
 - [x] forced-document-in-sticky mismatch is measured, not asserted blind (`demo/position-modes.html` + `demo.spec.js`: sequential protocol, one open picker at a time, immediate gap vs settled gap).
 - [x] chip removal never changes picker visibility and never searches (`chips-remove.spec.js`: closed stays closed on × and last-chip Delete, open stays open, `beforefilter`/`filter`/`load` counters stay at zero).
 - [x] sub-threshold queries name the wait instead of reporting a miss (`demo.spec.js`: `render.noResults` hints on directory/place demos, genuine misses reported above the threshold).
