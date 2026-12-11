@@ -599,7 +599,6 @@ The main API covers:
 
 A few more advanced APIs are intentionally still experimental in 0.x:
 
-* `observeSource`;
 * custom `tokenize`;
 * cursor pagination / `loadMore()`;
 * rich `render.*` customization.

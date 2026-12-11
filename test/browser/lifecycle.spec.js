@@ -471,7 +471,7 @@ test.describe("Native source restoration", () => {
 
     const state = await page.evaluate(async () => {
       const source = document.getElementById("wrapped");
-      const combo = Combobox.getOrCreateInstance(source, { observeSource: true });
+      const combo = Combobox.getOrCreateInstance(source);
       const holder = document.createElement("div");
       holder.append(source);
       combo.dispose();

@@ -36,7 +36,7 @@ test.describe("Empty separator segments", () => {
   }
 });
 
-test.describe("Custom tokens and queued commits", () => {
+test.describe("Custom tokens and creation batches", () => {
   test.beforeEach(async ({ page }) => {
     await setup(page, "/test/fixtures/features.html");
     test.skip(!(await modernSupported(page)), "Modern Popover support is required");
@@ -105,9 +105,7 @@ test.describe("Custom tokens and queued commits", () => {
     });
   }
 
-  test("queued Enter uses the input snapshot for its pre-resolved tokens and preserves refused tail", async ({
-    page,
-  }) => {
+  test("a later batch starts only after the creation in flight completes", async ({ page }) => {
     const state = await page.evaluate(async () => {
       const source = document.createElement("select");
       source.multiple = true;
@@ -134,20 +132,28 @@ test.describe("Custom tokens and queued commits", () => {
       combo.input.value = "first;";
       combo.input.dispatchEvent(new Event("input", { bubbles: true }));
       await ready;
-      combo.input.value = "second;blocked;tail";
-      combo.show();
-      combo.input.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
-      );
+      const readonlyDuringCreate = combo.input.readOnly;
       release();
       await new Promise((resolve) => setTimeout(resolve, 30));
+
+      combo.input.value = "second;blocked;tail";
+      combo.input.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 30));
       return {
+        readonlyDuringCreate,
+        readonlyAfterCreate: combo.input.readOnly,
         text: combo.input.value,
         values: [...source.selectedOptions].map((option) => option.value),
         count: source.options.length,
       };
     });
-    expect(state).toEqual({ text: "blocked;tail", values: ["first", "second"], count: 2 });
+    expect(state).toEqual({
+      readonlyDuringCreate: true,
+      readonlyAfterCreate: false,
+      text: "blocked;tail",
+      values: ["first", "second"],
+      count: 2,
+    });
   });
 });
 
@@ -448,7 +454,7 @@ test.describe("Separator and custom tokenizer input", () => {
   });
 });
 
-test.describe("Queued and vetoed tokens", () => {
+test.describe("Single-flight and vetoed tokens", () => {
   const IDENTITY_HTML = "/test/fixtures/identity.html";
   const MODERN = "Modern Popover + floating placement support is required";
 
@@ -456,7 +462,7 @@ test.describe("Queued and vetoed tokens", () => {
     await setup(page, IDENTITY_HTML);
   });
 
-  test("concurrent token batches cannot overshoot maxItems", async ({ page }) => {
+  test("the input lock prevents concurrent token batches while creation is pending", async ({ page }) => {
     test.skip(!(await modernSupported(page)), MODERN);
     const state = await page.evaluate(async () => {
       const tick = () => new Promise((resolve) => setTimeout(resolve, 60));
@@ -473,15 +479,14 @@ test.describe("Queued and vetoed tokens", () => {
       combo.input.value = "a,";
       combo.input.dispatchEvent(new InputEvent("input", { bubbles: true }));
       await tick();
-      combo.input.value = "a,b";
-      combo.input.dispatchEvent(new InputEvent("input", { bubbles: true }));
-      await tick();
       const requests = releases.length;
+      const readonlyDuringCreate = combo.input.readOnly;
       for (const release of releases) release();
-      await tick();
       await tick();
       const result = {
         requests,
+        readonlyDuringCreate,
+        readonlyAfterCreate: combo.input.readOnly,
         selected: combo.getSelectedValues(),
         options: select.options.length,
         text: combo.input.value,
@@ -491,12 +496,14 @@ test.describe("Queued and vetoed tokens", () => {
       return result;
     });
 
-    // Serialized batches: a single creation serves both input events (no
-    // overshoot past maxItems) and the unprocessed remainder stays editable.
-    expect(state.requests).toBe(1);
-    expect(state.selected).toEqual(["a"]);
-    expect(state.options).toBe(1);
-    expect(state.text).toBe("a,b");
+    expect(state).toEqual({
+      requests: 1,
+      readonlyDuringCreate: true,
+      readonlyAfterCreate: false,
+      selected: ["a"],
+      options: 1,
+      text: "",
+    });
   });
 
   test("a vetoed token keeps its text in the input", async ({ page }) => {
@@ -526,6 +533,157 @@ test.describe("Queued and vetoed tokens", () => {
     expect(state.selected).toEqual([]);
     expect(state.options).toEqual(["a"]);
     expect(state.text).toBe("Alpha,tail");
+  });
+
+  test("a newer selection owns the input over a stale token batch", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), MODERN);
+    const state = await page.evaluate(async () => {
+      const tick = (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms));
+      const form = document.createElement("form");
+      form.innerHTML = `<select name="choice" multiple><option value="x">Existing</option></select>`;
+      document.body.append(form);
+      const select = form.querySelector("select");
+      let release;
+      let started;
+      const gate = new Promise((resolve) => {
+        release = resolve;
+      });
+      const ready = new Promise((resolve) => {
+        started = resolve;
+      });
+      const combo = Combobox.getOrCreateInstance(select, {
+        create: async (label) => {
+          started();
+          await gate;
+          return { value: label, label };
+        },
+        separators: [","],
+      });
+      combo.input.value = "A,B,";
+      combo.input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      await ready;
+      combo.select("x");
+      release();
+      await tick();
+      const result = {
+        text: combo.input.value,
+        selected: combo.getSelectedValues(),
+        options: [...select.options].map((option) => option.value),
+      };
+      combo.dispose();
+      form.remove();
+      return result;
+    });
+
+    expect(state).toEqual({ text: "", selected: ["x"], options: ["x"] });
+  });
+
+  test("a selection started after a successful token ends the batch authority", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), MODERN);
+    const state = await page.evaluate(async () => {
+      const tick = (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms));
+      const form = document.createElement("form");
+      form.innerHTML = `<select name="choice" multiple><option value="x">Existing</option></select>`;
+      document.body.append(form);
+      const select = form.querySelector("select");
+      const combo = Combobox.getOrCreateInstance(select, { create: true, separators: [","] });
+      let reentered = false;
+      select.addEventListener("change", () => {
+        if (reentered) return;
+        reentered = true;
+        combo.select("x");
+      });
+      combo.input.value = "A,B,C,";
+      combo.input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      await tick();
+      const result = {
+        text: combo.input.value,
+        selected: combo.getSelectedValues(),
+        options: [...select.options].map((option) => option.value),
+      };
+      combo.dispose();
+      form.remove();
+      return result;
+    });
+
+    expect(state.selected).toEqual(expect.arrayContaining(["A", "x"]));
+    expect(state.options).toEqual(expect.arrayContaining(["A", "x"]));
+    expect(state.options).not.toContain("B");
+    expect(state.options).not.toContain("C");
+    expect(state.text).toBe("");
+  });
+
+  test("a clear started after a successful token ends the batch authority", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), MODERN);
+    const state = await page.evaluate(async () => {
+      const tick = (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms));
+      const form = document.createElement("form");
+      form.innerHTML = `<select name="choice" multiple></select>`;
+      document.body.append(form);
+      const select = form.querySelector("select");
+      const combo = Combobox.getOrCreateInstance(select, { create: true, separators: [","] });
+      let reentered = false;
+      select.addEventListener("change", () => {
+        if (reentered) return;
+        reentered = true;
+        void combo.clear();
+      });
+      combo.input.value = "A,B,C,";
+      combo.input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      await tick();
+      const result = {
+        text: combo.input.value,
+        selected: combo.getSelectedValues(),
+        options: [...select.options].map((option) => option.value),
+      };
+      combo.dispose();
+      form.remove();
+      return result;
+    });
+
+    expect(state).toEqual({ text: "A,B,C,", selected: [], options: ["A"] });
+  });
+
+  test("closing the picker while a token batch is pending is not superseded by its final search", async ({
+    page,
+  }) => {
+    test.skip(!(await modernSupported(page)), MODERN);
+    const state = await page.evaluate(async () => {
+      const tick = (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms));
+      const form = document.createElement("form");
+      form.innerHTML = `<select name="choice" multiple></select>`;
+      document.body.append(form);
+      const select = form.querySelector("select");
+      let release;
+      let started;
+      const gate = new Promise((resolve) => {
+        release = resolve;
+      });
+      const ready = new Promise((resolve) => {
+        started = resolve;
+      });
+      const combo = Combobox.getOrCreateInstance(select, {
+        create: async (label) => {
+          started();
+          await gate;
+          return { value: label, label };
+        },
+        separators: [","],
+      });
+      combo.show();
+      combo.input.value = "A,";
+      combo.input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      await ready;
+      combo.hide();
+      release();
+      await tick();
+      const result = { open: combo.isOpen(), selected: combo.getSelectedValues() };
+      combo.dispose();
+      form.remove();
+      return result;
+    });
+
+    expect(state).toEqual({ open: false, selected: ["A"] });
   });
 });
 

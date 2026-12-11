@@ -183,28 +183,3 @@ test("focus stays in the search input while results are replaced", async ({ page
   expect(state.focused).toBe(true);
   expect(state.rows).toEqual(["Replaced"]);
 });
-
-test("a search started synchronously from beforefilter owns the result", async ({ page }) => {
-  // Reentrance: the beforefilter listener starts intent B on the same stack.
-  // Intent A must not apply its stale filter or overwrite B's results.
-  const state = await page.evaluate(async () => {
-    const combo = Combobox.getOrCreateInstance(document.getElementById("capped"));
-    const applied = [];
-    combo.input.addEventListener("beforefilter", (event) => {
-      if (event.detail.query !== "One") return;
-      // Synchronous reentrant intent: no await, same call stack.
-      combo.search("Tw", { show: false });
-    });
-    combo.input.addEventListener("filter", (event) => applied.push(event.detail.query));
-    await combo.search("One");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    return {
-      applied,
-      query: combo.query,
-      rows: combo.filteredItems.map((item) => item.label),
-    };
-  });
-  expect(state.applied).toEqual(["Tw"]);
-  expect(state.query).toBe("Tw");
-  expect(state.rows).toEqual(["Two"]);
-});

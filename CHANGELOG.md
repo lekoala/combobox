@@ -6,6 +6,16 @@ The changelog highlights user-facing changes rather than listing every build, de
 
 ## [Unreleased]
 
+### Changed
+
+- The public mutation contract is now explicit and smaller: `before*` events are cancellation-only decision points (except the documented cancelled-`beforefilter` filtering handoff), asynchronous guards/creation prepare data or authorization rather than keeping a suspended local mutation, and the local native commit is synchronous once preparation settles.
+- Creation is single-flight. A repeated Enter/Tab/blur/Add intent while creation is pending is ignored instead of queued, and the interaction input is temporarily `readonly` while creation or a token batch is in flight.
+- `addOption()` is now a synchronous public catalogue mutation that projects immediately; direct DOM catalogue or selection mutations still require `sync()`/`refresh()`.
+
+### Removed
+
+- **Breaking:** `observeSource` was removed. Call `sync()` after direct catalogue/programmatic selection mutations and `refresh()` after source naming or state changes.
+
 ### Added
 
 - `combobox.creating` reports an async `create()` callback in flight, and `combobox.busy` merges it with `combobox.loading` for rendering and navigation.
@@ -13,9 +23,13 @@ The changelog highlights user-facing changes rather than listing every build, de
 ### Fixed
 
 - A pending async creation and a pending remote load no longer clear each other's loading state. `loading` tracks the remote request, `creating` tracks the creation, and the merged `busy` view keeps the loading row (and non-navigable list) until both settle.
-- A search started synchronously from a `beforefilter` listener now owns the result: the superseded search drops its continuation instead of applying stale results or results from a cancelled load.
-- A reentrant selection started from a native `input`/`change` listener is no longer attributed to the operation that triggered the event: each commit reports the epoch its own mutation produced, so creation cleanup cannot claim a newer commit.
-- `combobox:beforeselect` now revalidates authority, option eligibility and `maxItems` after the synchronous gate. A newer selection started from the listener wins instead of being overwritten, and the cap holds.
+- A selection started from a native `input`/`change` notification is no longer attributed to the operation that triggered the event: each commit reports the epoch its own mutation produced, so creation cleanup cannot claim a newer commit.
+- A matching option added through the public API while creation is pending is selected without emitting a false `combobox:create` notification, and `addOption()` no longer erases the typed query that the pending creation is using in a single select.
+- A materialized creation still emits `combobox:create` when a newer selection is started from the native notification listener.
+- A newer public selection is no longer overwritten by the unprocessed remainder of a token batch that became stale, and closing the picker while a token batch is pending is not superseded by its final search.
+- A nested application `change` listener is no longer suppressed together with the engine-generated change event.
+- A public mutation started from a token notification now ends that token batch's authority instead of letting the stale batch create or select the remaining tokens.
+- Created options are materialized only after `combobox:beforeselect` authorizes the selection, so vetoing creation exposes no transient catalogue entry even inside the gate.
 - The `en` locale reuses the immutable engine catalog, restoring `Loading…` and the canonical curly quotes after any other locale import.
 - The syntax gate now parses `src/locales/` too, and the package gate rejects wildcard `exports`/`sideEffects` targets that match no shipped file.
 

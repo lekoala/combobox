@@ -130,7 +130,7 @@ test.describe("external sync()", () => {
   });
 });
 
-test.describe("observeSource", () => {
+test.describe("explicit source synchronization contract", () => {
   const FEATURES = "/test/fixtures/sources.html";
 
   function control(id) {
@@ -148,48 +148,30 @@ test.describe("observeSource", () => {
     await setup(page, FEATURES);
   });
 
-  test("observeSource is opt-in and defaults to off", async ({ page }) => {
+  test("external catalogue mutations are not adopted before explicit sync()", async ({ page }) => {
     await init(page, "syncs");
-    const observed = await page.evaluate(async () => {
+    const state = await page.evaluate(async () => {
       const combo = Combobox.getInstance(document.getElementById("syncs"));
       const before = combo.filteredItems.length;
-      // Without observeSource an external catalogue mutation is not adopted
-      // until an explicit sync()/refresh().
       document.getElementById("syncs").append(new Option("Unobserved", "unobserved"));
-      await new Promise((resolve) => setTimeout(resolve, 120));
-      return { option: combo.options.observeSource, before, after: combo.filteredItems.length };
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      const afterMutation = combo.filteredItems.length;
+      combo.sync();
+      return { before, afterMutation, afterSync: combo.filteredItems.length };
     });
-    expect(observed.option).toBe(false);
-    expect(observed.after).toBe(observed.before);
+    expect(state.afterMutation).toBe(state.before);
+    expect(state.afterSync).toBe(state.before + 1);
   });
 
-  test("external mutations are batched into a single refresh", async ({ page }) => {
+  test("accessible-name changes use refresh() without clearing transient results", async ({ page }) => {
     test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
 
-    await init(page, "syncs", { observeSource: true });
-    const result = await page.evaluate(async () => {
-      const combo = Combobox.getInstance(document.getElementById("syncs"));
-      window.__renders = 0;
-      new MutationObserver(() => window.__renders++).observe(combo.listbox, { childList: true });
+    const state = await page.evaluate(() => {
       const select = document.getElementById("syncs");
-      for (let i = 0; i < 50; i++) select.append(new Option(`Added ${i}`, `a${i}`));
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      // 3 source options, one of them selected ("1") so the picker shows 52.
-      return { renders: window.__renders, count: combo.filteredItems.length };
-    });
-    expect(result.renders).toBe(1);
-    expect(result.count).toBe(52);
-  });
-
-  test("observed accessible-name changes refresh without clearing transient results", async ({ page }) => {
-    test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
-
-    const state = await page.evaluate(async () => {
-      const select = document.getElementById("syncs");
-      const combo = Combobox.getOrCreateInstance(select, { observeSource: true });
+      const combo = Combobox.getOrCreateInstance(select);
       combo.setResults([{ value: "remote", label: "Remote result" }]).applyFilter("");
       select.setAttribute("aria-labelledby", "updated-heading");
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      combo.refresh();
       return {
         results: combo.results?.map((item) => item.value),
         rows: combo.filteredItems.map((item) => item.value),
@@ -203,42 +185,26 @@ test.describe("observeSource", () => {
     });
   });
 
-  test("observeSource covers attributes and structure; programmatic selection still needs sync()", async ({
+  test("sync() covers structure and attributes; programmatic selection never syncs implicitly", async ({
     page,
   }) => {
     test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
 
     const state = await page.evaluate(async () => {
       const select = document.getElementById("syncs");
-      const combo = Combobox.getOrCreateInstance(select, { observeSource: true });
+      const combo = Combobox.getOrCreateInstance(select);
       const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-      const watchRenders = () => {
-        window.__mo?.disconnect();
-        window.__renders = 0;
-        window.__mo = new MutationObserver(() => window.__renders++);
-        window.__mo.observe(combo.listbox, { childList: true });
-      };
 
-      // Structural mutation (append) is observed automatically.
-      watchRenders();
       select.append(new Option("Four", "4"));
-      await wait(250);
-      const afterAppend = window.__renders;
+      combo.sync();
       const listHasFour = combo.filteredItems.some((item) => item.value === "4");
 
-      // Attribute mutation (source state) is observed automatically.
-      watchRenders();
       select.required = true;
-      await wait(250);
-      const afterRequired = window.__renders;
+      combo.sync();
+      const requiredReflected = combo.input.getAttribute("aria-required") === "true";
 
-      // A programmatic .selected property change is neither an attribute nor a
-      // structural mutation, so MutationObserver cannot see it: sync() remains
-      // the explicit contract for live-selection changes.
-      watchRenders();
       select.querySelector('option[value="2"]').selected = true;
-      await wait(250);
-      const afterProperty = window.__renders;
+      await wait(80);
       const chipsBeforeSync = Array.from(document.querySelectorAll(".cb-chip")).map((chip) =>
         chip.getAttribute("data-value"),
       );
@@ -247,70 +213,37 @@ test.describe("observeSource", () => {
       const chipsAfterSync = Array.from(document.querySelectorAll(".cb-chip")).map((chip) =>
         chip.getAttribute("data-value"),
       );
-      return {
-        afterAppend,
-        listHasFour,
-        afterRequired,
-        afterProperty,
-        chipsBeforeSync,
-        chipsAfterSync,
-      };
+      return { listHasFour, requiredReflected, chipsBeforeSync, chipsAfterSync };
     });
-    expect(state.afterAppend).toBe(1);
     expect(state.listHasFour).toBe(true);
-    expect(state.afterRequired).toBe(1);
-    expect(state.afterProperty).toBe(0);
+    expect(state.requiredReflected).toBe(true);
     expect(state.chipsBeforeSync).toEqual(["1"]);
     expect(state.chipsAfterSync).toContain("2");
   });
 
-  test("engine mutations are suppressed from a duplicated refresh", async ({ page }) => {
+  test("addOption() is a public synchronous catalogue mutation and projects once", async ({ page }) => {
     test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
 
-    const counts = await page.evaluate(async () => {
+    const state = await page.evaluate(async () => {
       const select = document.getElementById("syncs");
-      const combo = Combobox.getOrCreateInstance(select, { observeSource: true });
-      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-      const watchRenders = () => {
-        window.__mo?.disconnect();
-        window.__renders = 0;
-        window.__mo = new MutationObserver(() => window.__renders++);
-        window.__mo.observe(combo.listbox, { childList: true });
+      const combo = Combobox.getOrCreateInstance(select);
+      let renders = 0;
+      const replaceChildren = combo.listbox.replaceChildren;
+      combo.listbox.replaceChildren = (...nodes) => {
+        renders++;
+        return replaceChildren.apply(combo.listbox, nodes);
       };
-
-      // addOption does not refresh itself: the observer must surface it once.
-      watchRenders();
       combo.addOption({ value: "x", label: "Standalone" });
-      await wait(250);
-      const afterAdd = window.__renders;
-
-      // setOptions refreshes itself and must not be echoed by the observer.
-      watchRenders();
-      combo.setOptions([
-        { value: "1", label: "One" },
-        { value: "2", label: "Two" },
-        { value: "3", label: "Three" },
-      ]);
-      await wait(250);
-      const afterSetOptions = window.__renders;
-
-      // select refreshes itself and must not be echoed by the observer.
-      watchRenders();
-      combo.select("3");
-      await wait(250);
-      const afterSelect = window.__renders;
-      return { afterAdd, afterSetOptions, afterSelect };
+      return { renders, present: combo.filteredItems.some((item) => item.value === "x") };
     });
-
-    expect(counts.afterAdd).toBe(1);
-    expect(counts.afterSetOptions).toBe(1);
-    expect(counts.afterSelect).toBe(1);
+    expect(state.renders).toBe(1);
+    expect(state.present).toBe(true);
   });
 
-  test("syncing while search is focused preserves focus and query", async ({ page }) => {
+  test("explicit sync while search is focused preserves focus and query", async ({ page }) => {
     test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
 
-    await init(page, "syncs", { observeSource: true });
+    await init(page, "syncs");
     const input = page.locator(control("syncs"));
     await input.fill("Tw");
     await input.click();
@@ -318,8 +251,8 @@ test.describe("observeSource", () => {
     await page.evaluate(() => {
       const select = document.getElementById("syncs");
       for (let i = 0; i < 30; i++) select.append(new Option(`Extra ${i}`, `e${i}`));
+      Combobox.getInstance(select).sync();
     });
-    await page.waitForTimeout(250);
 
     const state = await page.evaluate(() => ({
       focused: document.activeElement === document.querySelector("#syncs + .cb-control .cb-input"),
@@ -333,14 +266,13 @@ test.describe("observeSource", () => {
     expect(state.matches).toBeGreaterThan(0);
   });
 
-  test("input+datalist stays discoverable, is observed and relinks on dispose", async ({ page }) => {
+  test("input+datalist uses explicit sync and relinks on dispose", async ({ page }) => {
     test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
 
-    const state = await page.evaluate(async () => {
+    const state = await page.evaluate(() => {
       const source = document.getElementById("city2");
-      const combo = Combobox.getOrCreateInstance(source, { observeSource: true });
+      const combo = Combobox.getOrCreateInstance(source);
       const datalist = combo.datalist;
-      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
       const discoverableWhileEnhanced = document.getElementById("city2-list") === datalist;
       datalist.append(
@@ -350,48 +282,30 @@ test.describe("observeSource", () => {
           return option;
         })(),
       );
-      await wait(250);
-      const observesCatalogue = combo.filteredItems.some((item) => item.value === "Namur");
+      const beforeSync = combo.filteredItems.some((item) => item.value === "Namur");
+      combo.sync();
+      const afterSync = combo.filteredItems.some((item) => item.value === "Namur");
 
       combo.dispose();
       const restoredInDocument = document.getElementById("city2-list") !== null;
       const listLinked = source.getAttribute("list") === "city2-list";
       const instanceGone = Combobox.getInstance(source) === null;
-      return { discoverableWhileEnhanced, observesCatalogue, restoredInDocument, listLinked, instanceGone };
-    });
-    expect(state.discoverableWhileEnhanced).toBe(true);
-    expect(state.observesCatalogue).toBe(true);
-    expect(state.restoredInDocument).toBe(true);
-    expect(state.listLinked).toBe(true);
-    expect(state.instanceGone).toBe(true);
-  });
-
-  test("multiple attribute changes are ignored while required is observed", async ({ page }) => {
-    test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
-
-    const counts = await page.evaluate(async () => {
-      const select = document.getElementById("syncs");
-      const combo = Combobox.getOrCreateInstance(select, { observeSource: true });
-      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-      const watchRenders = () => {
-        window.__mo?.disconnect();
-        window.__renders = 0;
-        window.__mo = new MutationObserver(() => window.__renders++);
-        window.__mo.observe(combo.listbox, { childList: true });
+      return {
+        discoverableWhileEnhanced,
+        beforeSync,
+        afterSync,
+        restoredInDocument,
+        listLinked,
+        instanceGone,
       };
-
-      watchRenders();
-      select.multiple = false;
-      await wait(250);
-      const afterMultiple = window.__renders;
-
-      watchRenders();
-      select.required = true;
-      await wait(250);
-      const afterRequired = window.__renders;
-      return { afterMultiple, afterRequired };
     });
-    expect(counts.afterMultiple).toBe(0);
-    expect(counts.afterRequired).toBe(1);
+    expect(state).toEqual({
+      discoverableWhileEnhanced: true,
+      beforeSync: false,
+      afterSync: true,
+      restoredInDocument: true,
+      listLinked: true,
+      instanceGone: true,
+    });
   });
 });

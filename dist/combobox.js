@@ -1016,7 +1016,6 @@
     valueField: undefined,
     guards: {},
     selectionOrder: "source",
-    observeSource: false,
     coordinateSpace: "viewport",
     sort: null,
     score: null,
@@ -1098,8 +1097,10 @@
     static supported = supportsModernCombobox();
     #suppressReopen = false;
     #suppressInputEvent = false;
-    #tokenQueue = Promise.resolve();
-    #pendingCreation = null;
+    #sourceChangeEvents = new Set;
+    #tokenBatchActive = false;
+    #creationActive = false;
+    #interactionLockCount = 0;
     #editEpoch = 0;
     #commitEpoch = 0;
     #resetPending = false;
@@ -1114,9 +1115,6 @@
     #inputSnapshot = null;
     #sourceSnapshot = null;
     #loadController = null;
-    #sourceObserver = null;
-    #sourceSyncTimer = null;
-    #sourceSyncNeedsCatalogue = false;
     #chipOptions = new WeakMap;
     #picker = null;
     #abortController = new AbortController;
@@ -1244,7 +1242,6 @@
           instances.set(element, this);
           this.#bind();
           this.refresh();
-          this.#watchSource();
         } catch (error) {
           this.dispose();
           throw error;
@@ -1289,16 +1286,7 @@
         const label = input.value.trim();
         if (!label || this.#isLocked())
           return;
-        const edit = this.#editEpoch;
-        const value = input.value;
-        const outcome = await this.#create(label, { input, fallback: true });
-        if (!this.#alive() || this.#isLocked() || this.#resetPending || input.value !== value)
-          return;
-        if (edit !== this.#editEpoch || !outcome || this.#commitEpoch !== outcome.commitEpoch)
-          return;
-        if (outcome.option)
-          input.value = "";
-        input.focus();
+        await this.#create(label, { input, fallback: true });
       };
       input.addEventListener("input", () => {
         this.#editEpoch++;
@@ -1571,79 +1559,12 @@
       this.clearResults();
       if (this.mode === "enhanced")
         this.refresh();
-      this.#markEngineMutation();
       return this;
     }
     sync() {
       this.clearResults();
       this.refresh();
       return this;
-    }
-    #markEngineMutation() {
-      if (this.#sourceSyncTimer) {
-        clearTimeout(this.#sourceSyncTimer);
-        this.#sourceSyncTimer = null;
-      }
-      this.#sourceSyncNeedsCatalogue = false;
-      this.#sourceObserver?.disconnect();
-      this.#sourceObserver = null;
-      queueMicrotask(() => {
-        if (instances.get(this.source) === this && this.options.observeSource && this.mode === "enhanced") {
-          this.#watchSource();
-        }
-      });
-    }
-    #watchSource() {
-      if (!this.options.observeSource || this.#sourceObserver)
-        return;
-      const config = this.isSelect ? {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: [
-          "selected",
-          "disabled",
-          "required",
-          "readonly",
-          "aria-label",
-          "aria-labelledby",
-          "aria-describedby"
-        ]
-      } : {
-        childList: true,
-        attributes: true,
-        attributeFilter: ["value", "disabled", "label"]
-      };
-      this.#sourceObserver = new MutationObserver((records) => {
-        const accessibleOnly = records.every((record) => record.type === "attributes" && record.target === this.source && ["aria-label", "aria-labelledby", "aria-describedby"].includes(record.attributeName || ""));
-        this.#scheduleSourceSync({ catalogue: !accessibleOnly });
-      });
-      const target = this.isSelect ? this.source : this.datalist;
-      if (target)
-        this.#sourceObserver.observe(target, config);
-      if (this.isSelect) {
-        for (let fieldset = this.source.parentElement?.closest("fieldset");fieldset; ) {
-          this.#sourceObserver.observe(fieldset, { attributes: true, attributeFilter: ["disabled"] });
-          fieldset = fieldset.parentElement?.closest("fieldset") ?? null;
-        }
-      }
-    }
-    #scheduleSourceSync({ catalogue = true } = {}) {
-      if (catalogue)
-        this.#sourceSyncNeedsCatalogue = true;
-      if (this.#sourceSyncTimer)
-        clearTimeout(this.#sourceSyncTimer);
-      this.#sourceSyncTimer = setTimeout(() => {
-        this.#sourceSyncTimer = null;
-        if (instances.get(this.source) !== this)
-          return;
-        const syncCatalogue = this.#sourceSyncNeedsCatalogue;
-        this.#sourceSyncNeedsCatalogue = false;
-        if (syncCatalogue)
-          this.sync();
-        else
-          this.refresh();
-      }, 50);
     }
     #anchorEl() {
       return this.anchor || this.control || this.#inputEl();
@@ -1690,7 +1611,10 @@
         }
       }, { signal });
       if (this.isSelect) {
-        this.source.addEventListener("change", () => this.refresh(), { signal });
+        this.source.addEventListener("change", (event) => {
+          if (!this.#sourceChangeEvents.has(event))
+            this.refresh();
+        }, { signal });
         this.source.addEventListener("focus", () => this.#inputEl().focus(), { signal });
         if (this.isMultiple && this.options.selectionOrder === "selected") {
           document.addEventListener("formdata", (event) => {
@@ -1928,14 +1852,10 @@
             this.#suppressReopen = true;
             try {
               if (this.#separatorsActive()) {
-                await this.#enqueueTokens(async () => {
-                  if (!this.#alive())
-                    return;
-                  const result = await this.#processTokens(this.#inputEl().value, { final: true });
-                  if (this.#alive() && edit === this.#editEpoch && result) {
-                    this.#inputEl().value = result.rest;
-                  }
-                });
+                const result = await this.#tryProcessTokens(this.#inputEl().value, { final: true });
+                if (this.#alive() && edit === this.#editEpoch && this.#inputEl().value === value && result) {
+                  this.#inputEl().value = result.rest;
+                }
               } else if (value.trim() && this.#mayConsume(value.trim())) {
                 await this.#create(value.trim(), { input: this.#inputEl() });
               }
@@ -2046,8 +1966,6 @@
         reason
       }, { cancelable: true });
       if (before.defaultPrevented || !this.#alive() || this.#resetPending)
-        return;
-      if (searchEpoch !== this.#searchEpoch)
         return;
       if (this.#shouldLoad(this.#query)) {
         await this.#load(this.#query, { debounce: reason === "input", show: canShow });
@@ -2545,7 +2463,12 @@
     #commitItemSelection(option, item, { keepQuery = false } = {}) {
       if (this.isSelect && option)
         item = { ...item, option, selected: true };
-      const stillCurrent = this.#captureAuthority();
+      if (this.isSelect && option && (option.closest("select") !== this.#selectSource() || isOptionDisabled(option))) {
+        return { committed: false, blockedBy: "ineligible", commitEpoch: this.#commitEpoch };
+      }
+      if (this.#isAtMaxItems()) {
+        return { committed: false, blockedBy: "capped", commitEpoch: this.#commitEpoch };
+      }
       const before = emit(this.source, "combobox:beforeselect", {
         combobox: this,
         item
@@ -2556,22 +2479,13 @@
       if (!this.#alive()) {
         return { committed: false, blockedBy: "disposed", commitEpoch: this.#commitEpoch };
       }
-      if (!stillCurrent()) {
-        return { committed: false, blockedBy: "superseded", commitEpoch: this.#commitEpoch };
-      }
-      if (this.isSelect && option && (option.closest("select") !== this.#selectSource() || isOptionDisabled(option))) {
-        return { committed: false, blockedBy: "ineligible", commitEpoch: this.#commitEpoch };
-      }
-      if (this.#isAtMaxItems()) {
-        return { committed: false, blockedBy: "capped", commitEpoch: this.#commitEpoch };
-      }
       let commitEpoch = this.#commitEpoch;
       if (this.isSelect) {
         if (!option) {
           if (!item.value && !this.options.allowEmptyOption) {
             return { committed: false, blockedBy: "vetoed", commitEpoch };
           }
-          option = this.addOption(item);
+          option = this.#addOptionNode(item);
         }
         const selectOption = option;
         item = { ...item, option: selectOption, selected: true };
@@ -2605,17 +2519,15 @@
         }
       } else {
         this.source.value = item.value;
-        commitEpoch = this.#dispatchNativeValueEvents();
+        commitEpoch = this.#commit();
         this.hide();
-        this.refresh();
       }
       if (!this.#alive())
-        return { committed: true, commitEpoch };
+        return { committed: true, commitEpoch, option };
       emit(this.source, "combobox:select", { combobox: this, item });
       if (!this.#alive())
-        return { committed: true, commitEpoch };
-      this.#markEngineMutation();
-      return { committed: true, commitEpoch };
+        return { committed: true, commitEpoch, option };
+      return { committed: true, commitEpoch, option };
     }
     async#create(label, { input = this.#inputEl(), token = false, fallback = false } = {}) {
       const term = String(label ?? "").trim();
@@ -2623,7 +2535,7 @@
         return null;
       const edit = this.#editEpoch;
       const value = input.value;
-      const isCurrent = this.#creationIntent(input, { token });
+      const isCurrent = this.#creationIntent(input);
       const result = await this.#serializeCreation(async () => {
         if (!isCurrent())
           return null;
@@ -2657,27 +2569,46 @@
         if (!created)
           return null;
         return {
-          kind: "created",
+          kind: created.materialized ? "created" : "selected",
           option: created.item.option,
           item: created.item,
           commitEpoch: created.commitEpoch
         };
-      });
+      }, input);
       if (!result)
         return null;
-      if (token || fallback)
+      const notifyCreated = () => {
+        if (result.kind === "created" && this.#alive()) {
+          emit(this.source, "combobox:create", { combobox: this, item: result.item });
+        }
+      };
+      if (token) {
+        notifyCreated();
         return result;
+      }
+      if (fallback) {
+        if (result.option && this.#alive() && !this.#isLocked() && !this.#resetPending && edit === this.#editEpoch && this.#commitEpoch === result.commitEpoch && input.value === value) {
+          input.value = "";
+          input.focus();
+        }
+        notifyCreated();
+        return result;
+      }
       if (result.kind === "selected")
         return result;
+      const finish = () => {
+        notifyCreated();
+        return result;
+      };
       if (!this.#alive() || this.#isLocked() || this.#resetPending)
-        return result;
+        return finish();
       if (this.#editEpoch !== edit)
-        return result;
+        return finish();
       if (this.#commitEpoch !== result.commitEpoch)
-        return result;
+        return finish();
       const expected = result.kind === "created" ? this.isMultiple ? "" : result.item.label : value;
       if (input.value !== expected)
-        return result;
+        return finish();
       input.value = "";
       if (result.kind === "idempotent") {
         if (!this.#suppressReopen) {
@@ -2686,7 +2617,7 @@
           else
             this.hide();
         }
-        return result;
+        return finish();
       }
       if (this.isMultiple) {
         if (this.#suppressReopen)
@@ -2694,10 +2625,9 @@
       } else {
         this.hide();
       }
-      this.#markEngineMutation();
-      return result;
+      return finish();
     }
-    #creationIntent(input, { token = false } = {}) {
+    #creationIntent(input) {
       const edit = this.#editEpoch;
       const value = input.value;
       const selected = this.isSelect ? Array.from(this.#selectSource().selectedOptions) : [];
@@ -2705,28 +2635,35 @@
       return () => {
         if (this.#isLocked() || !stillCurrent())
           return false;
-        if (!token && (this.#editEpoch !== edit || input.value !== value))
+        if (this.#editEpoch !== edit || input.value !== value)
           return false;
         const current = this.isSelect ? Array.from(this.#selectSource().selectedOptions) : [];
         return current.length === selected.length && current.every((option, index) => option === selected[index]);
       };
     }
-    async#serializeCreation(operation) {
-      while (this.#pendingCreation) {
-        await this.#pendingCreation;
-        if (!this.#alive())
-          return null;
-      }
-      const pending = operation();
-      this.#pendingCreation = pending.catch(() => {});
+    #lockInteractionInput(input) {
+      this.#interactionLockCount++;
+      input.readOnly = true;
+      return () => {
+        this.#interactionLockCount = Math.max(0, this.#interactionLockCount - 1);
+        if (this.#alive() && this.#interactionLockCount === 0)
+          input.readOnly = this.#isReadonly();
+      };
+    }
+    async#serializeCreation(operation, input) {
+      if (this.#creationActive || !this.#alive())
+        return null;
+      this.#creationActive = true;
+      const unlock = this.#lockInteractionInput(input);
       try {
-        return await pending;
+        return await operation();
       } finally {
-        this.#pendingCreation = null;
+        this.#creationActive = false;
+        unlock();
       }
     }
     async#runCreation(label, input, { fallback = false, token = false } = {}) {
-      const isCurrent = this.#creationIntent(input, { token });
+      const isCurrent = this.#creationIntent(input);
       const guard = await this.#runGuard("add", { label }, input);
       if (!guard.ok || !isCurrent())
         return null;
@@ -2734,7 +2671,7 @@
         combobox: this,
         label
       }, { cancelable: true });
-      if (before.defaultPrevented || !isCurrent())
+      if (before.defaultPrevented || !this.#alive())
         return null;
       let created = { value: label, label };
       if (typeof this.options.create === "function") {
@@ -2778,34 +2715,28 @@
             return null;
           commitEpoch = selection.commitEpoch;
         }
-        return { item: { ...appeared, option, selected: true }, commitEpoch };
+        return { item: { ...appeared, option, selected: true }, commitEpoch, materialized: false };
       }
       if (this.#isAtMaxItems())
         return null;
-      let option;
+      let candidate;
       try {
-        option = this.addOption(created);
+        candidate = this.#validateOptionItem(created);
       } catch (error) {
         emit(this.source, "combobox:createerror", { combobox: this, label, error });
         return null;
       }
-      if (!option)
+      const selection = this.#commitItemSelection(null, candidate, { keepQuery: token });
+      if (!selection.committed)
         return null;
-      const selection = this.#commitItemSelection(option, created, { keepQuery: token });
-      if (!selection.committed) {
-        if (selection.blockedBy !== "superseded" || !option.selected)
-          option.remove();
-        return null;
-      }
-      if (!this.#alive())
+      if (!this.#alive() || !selection.option)
         return null;
       const item = {
-        ...created,
-        option,
+        ...candidate,
+        option: selection.option,
         selected: true
       };
-      emit(this.source, "combobox:create", { combobox: this, item });
-      return { item, commitEpoch: selection.commitEpoch };
+      return { item, commitEpoch: selection.commitEpoch, materialized: true };
     }
     async#runGuard(name, payload, input = this.input) {
       const guards = this.options.guards;
@@ -2871,108 +2802,141 @@
       return canCommit ? resolved : null;
     }
     async#processTokens(value, { final = false, resolved = undefined } = {}) {
-      if (!this.#separatorsActive())
+      if (!this.#separatorsActive() || this.#tokenBatchActive)
         return null;
-      const { entries, rest } = resolved ?? this.#resolveTokens(value, final);
-      if (!entries.length)
-        return { consumed: false, rest };
-      let consumedLength = 0;
-      for (let index = 0;index < entries.length; index++) {
-        const entry = entries[index];
-        if (entry.text.trim() && this.#isAtMaxItems()) {
-          return {
-            consumed: false,
-            rest: typeof this.options.tokenize === "function" ? value : value.slice(consumedLength)
-          };
-        }
-        const isCurrent = this.#creationIntent(this.#inputEl(), { token: true });
-        if (!await this.#applyToken(entry.text)) {
-          if (!isCurrent())
+      const input = this.#inputEl();
+      this.#tokenBatchActive = true;
+      const unlock = this.#lockInteractionInput(input);
+      try {
+        const { entries, rest } = resolved ?? this.#resolveTokens(value, final);
+        if (!entries.length)
+          return { consumed: false, rest };
+        let consumedLength = 0;
+        let batchCommitEpoch = this.#commitEpoch;
+        for (let index = 0;index < entries.length; index++) {
+          if (this.#commitEpoch !== batchCommitEpoch)
             return null;
-          return {
-            consumed: false,
-            rest: typeof this.options.tokenize === "function" ? value : value.slice(consumedLength)
-          };
+          const entry = entries[index];
+          if (entry.text.trim() && this.#isAtMaxItems()) {
+            return {
+              consumed: false,
+              rest: typeof this.options.tokenize === "function" ? value : value.slice(consumedLength)
+            };
+          }
+          const isCurrent = this.#creationIntent(input);
+          const applied = await this.#applyToken(entry.text);
+          if (!applied) {
+            if (!isCurrent())
+              return null;
+            return {
+              consumed: false,
+              rest: typeof this.options.tokenize === "function" ? value : value.slice(consumedLength)
+            };
+          }
+          if (applied.outcome) {
+            if (this.#commitEpoch !== applied.outcome.commitEpoch)
+              return null;
+            batchCommitEpoch = applied.outcome.commitEpoch;
+          } else if (this.#commitEpoch !== batchCommitEpoch) {
+            return null;
+          }
+          consumedLength += entry.text.length + entry.sep.length;
         }
-        consumedLength += entry.text.length + entry.sep.length;
+        return { consumed: true, rest };
+      } finally {
+        this.#tokenBatchActive = false;
+        unlock();
       }
-      return { consumed: true, rest };
+    }
+    async#tryProcessTokens(value, options = {}) {
+      try {
+        return await this.#processTokens(value, options);
+      } catch (error) {
+        if (this.#alive())
+          emit(this.source, "combobox:tokenerror", { combobox: this, error });
+        return null;
+      }
     }
     async#applyToken(text) {
       const term = String(text ?? "").trim();
       if (!term)
-        return true;
+        return { outcome: null };
       const outcome = await this.#create(term, { input: this.#inputEl(), token: true });
-      return outcome !== null;
-    }
-    #enqueueTokens(batch) {
-      this.#tokenQueue = this.#tokenQueue.then(batch).catch((error) => {
-        emit(this.source, "combobox:tokenerror", { combobox: this, error });
-      });
-      return this.#tokenQueue;
+      return outcome ? { outcome } : null;
     }
     async#handleTokenInput() {
       const value = this.#inputEl().value;
       const edit = this.#editEpoch;
-      return this.#enqueueTokens(async () => {
-        if (!this.#alive() || edit !== this.#editEpoch || this.#isLocked())
-          return;
-        const result = await this.#processTokens(value);
-        if (!this.#alive())
-          return;
-        if (edit !== this.#editEpoch || this.#isLocked())
-          return;
-        if (result)
-          this.#inputEl().value = result.rest;
-        this.search(this.#inputEl().value, { show: true, reason: "input" });
-      });
+      const closeEpoch = this.#closeEpoch;
+      const result = await this.#tryProcessTokens(value);
+      if (!this.#alive() || edit !== this.#editEpoch || this.#isLocked())
+        return;
+      if (this.#inputEl().value !== value)
+        return;
+      if (result)
+        this.#inputEl().value = result.rest;
+      this.search(this.#inputEl().value, { show: closeEpoch === this.#closeEpoch, reason: "input" });
     }
     async#commitEnterTokens(resolved) {
       const value = this.#inputEl().value;
       const edit = this.#editEpoch;
-      return this.#enqueueTokens(async () => {
-        if (!this.#alive() || edit !== this.#editEpoch || this.#isLocked())
-          return;
-        const result = await this.#processTokens(value, { final: true, resolved });
-        if (!this.#alive())
-          return;
-        if (edit !== this.#editEpoch || this.#isLocked())
-          return;
-        if (result) {
-          this.#inputEl().value = result.rest;
-          this.search(result.rest, { show: true, reason: "create" });
-        }
-      });
+      const closeEpoch = this.#closeEpoch;
+      const result = await this.#tryProcessTokens(value, { final: true, resolved });
+      if (!this.#alive() || edit !== this.#editEpoch || this.#isLocked())
+        return;
+      if (this.#inputEl().value !== value)
+        return;
+      if (result) {
+        this.#inputEl().value = result.rest;
+        this.search(result.rest, { show: closeEpoch === this.#closeEpoch, reason: "create" });
+      }
     }
     #dispatchNativeValueEvents() {
       const commitEpoch = ++this.#commitEpoch;
       const previousSuppress = this.#suppressInputEvent;
+      const inputEvent = new Event("input", { bubbles: true });
+      const changeEvent = new Event("change", { bubbles: true });
       this.#suppressInputEvent = true;
+      this.#sourceChangeEvents.add(changeEvent);
       try {
-        this.source.dispatchEvent(new Event("input", { bubbles: true }));
-        this.source.dispatchEvent(new Event("change", { bubbles: true }));
+        this.source.dispatchEvent(inputEvent);
+        this.source.dispatchEvent(changeEvent);
       } finally {
         this.#suppressInputEvent = previousSuppress;
+        this.#sourceChangeEvents.delete(changeEvent);
       }
       return commitEpoch;
     }
     #commit() {
       this.source.removeAttribute("aria-invalid");
       this.#inputEl()?.removeAttribute("aria-invalid");
+      this.#projectValue();
       return this.#dispatchNativeValueEvents();
     }
     addOption(rawItem, { selected = false } = {}) {
+      const option = this.#addOptionNode(rawItem, { selected });
+      if (selected)
+        this.refresh();
+      else if (this.mode === "enhanced")
+        this.#applyFilter(this.#query);
+      return option;
+    }
+    #addOptionNode(rawItem, { selected = false } = {}) {
       if (!this.isSelect)
         throw new TypeError("addOption() is only available for select-backed comboboxes");
+      const item = this.#validateOptionItem(rawItem);
+      const option = appendCatalogOption(this, item, { selected });
+      if (selected)
+        this.#rememberSelection(option);
+      return option;
+    }
+    #validateOptionItem(rawItem) {
       const item = toItem(rawItem, this.#fields());
       if (!item)
         throw new TypeError("Option requires a value");
       if (item.value === "" && !this.options.allowEmptyOption)
         throw new TypeError("Option requires a value");
-      const option = appendCatalogOption(this, item, { selected });
-      if (selected)
-        this.#rememberSelection(option);
-      return option;
+      return item;
     }
     select(itemOrValue) {
       const isObject = typeof itemOrValue === "object" && itemOrValue !== null;
@@ -3007,7 +2971,7 @@
       if (!stillCurrent() || !this.#isRemovable(option))
         return false;
       const before = emit(this.source, "combobox:beforeremove", { combobox: this, item }, { cancelable: true });
-      if (before.defaultPrevented || !stillCurrent() || !this.#isRemovable(option))
+      if (before.defaultPrevented || !this.#alive())
         return false;
       option.selected = false;
       this.#forgetSelection(option);
@@ -3015,9 +2979,6 @@
       if (!this.#alive())
         return true;
       emit(this.source, "combobox:remove", { combobox: this, item });
-      if (!this.#alive())
-        return true;
-      this.#markEngineMutation();
       return true;
     }
     #isRemovable(option) {
@@ -3033,17 +2994,13 @@
         if (!stillCurrent() || !this.source.value)
           return false;
         const before = emit(this.source, "combobox:beforeclear", { combobox: this }, { cancelable: true });
-        if (before.defaultPrevented || !stillCurrent() || !this.source.value)
+        if (before.defaultPrevented || !this.#alive())
           return false;
         this.source.value = "";
-        this.#dispatchNativeValueEvents();
-        this.refresh();
+        this.#commit();
         if (!this.#alive())
           return true;
         emit(this.source, "combobox:clear", { combobox: this });
-        if (!this.#alive())
-          return true;
-        this.#markEngineMutation();
         return true;
       }
       const clearable = () => Array.from(this.#selectSource().selectedOptions).filter((option) => !isOptionDisabled(option));
@@ -3055,7 +3012,7 @@
       if (!stillCurrent() || !clearable().length)
         return false;
       const before = emit(this.source, "combobox:beforeclear", { combobox: this }, { cancelable: true });
-      if (before.defaultPrevented || !stillCurrent())
+      if (before.defaultPrevented || !this.#alive())
         return false;
       const selected = clearable();
       if (!selected.length)
@@ -3067,9 +3024,6 @@
       if (!this.#alive())
         return true;
       emit(this.source, "combobox:clear", { combobox: this });
-      if (!this.#alive())
-        return true;
-      this.#markEngineMutation();
       return true;
     }
     getSelectedValues() {
@@ -3135,7 +3089,7 @@
       if (this.isSelect) {
         this.#copyAccessibleName(this.#inputEl());
         mirrorDisabled(this.#inputEl(), this.source.matches(":disabled"));
-        this.#inputEl().readOnly = this.source.hasAttribute("readonly");
+        this.#inputEl().readOnly = this.source.hasAttribute("readonly") || this.#interactionLockCount > 0;
         const remembered = new Set(this.#selectionOrder);
         for (const option of this.#selectSource().selectedOptions) {
           if (!remembered.has(option)) {
@@ -3147,6 +3101,14 @@
           this.#inputEl().setAttribute("aria-required", "true");
         else
           this.#inputEl().removeAttribute("aria-required");
+      }
+      this.#projectValue();
+      return this;
+    }
+    #projectValue() {
+      if (this.mode !== "enhanced")
+        return;
+      if (this.isSelect) {
         if (this.isMultiple)
           this.#renderChips();
         else
@@ -3154,7 +3116,6 @@
       }
       this.#query = this.isSelect && !this.isMultiple ? "" : this.#inputEl().value;
       this.#applyFilter(this.#query);
-      return this;
     }
     #syncSingleLabel() {
       const selected = this.#selectSource().selectedOptions[0];
@@ -3201,13 +3162,6 @@
         instances.delete(this.source);
       this.#loadController?.abort();
       this.#abortController.abort();
-      this.#sourceObserver?.disconnect();
-      this.#sourceObserver = null;
-      if (this.#sourceSyncTimer) {
-        clearTimeout(this.#sourceSyncTimer);
-        this.#sourceSyncTimer = null;
-      }
-      this.#sourceSyncNeedsCatalogue = false;
       if (this.mode === "fallback") {
         this.fallbackControl?.remove();
         return;

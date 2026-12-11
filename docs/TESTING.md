@@ -23,7 +23,7 @@ Required for:
 - floating placement and layout;
 - pointer/outside click;
 - IME/composition;
-- DOM MutationObserver (opt-in `observeSource`);
+- explicit source synchronization (`sync()`/`refresh()`) after external DOM changes;
 - ARIA state timing.
 
 ### Unit tests — only pure logic
@@ -78,10 +78,10 @@ boundary appears, and keep the covering file next to it.
 | Newer edit / selection while guard or create is pending | Stale intent commits nothing and emits nothing | `creation`, `guards` |
 | Effective `form.reset()` while search/create/remove/clear is pending | Reset invalidates every pending value intent, even at identical selection | `forms`, `creation`, `guards`, `remote` |
 | `preventDefault()` on reset | Nothing is invalidated; the pending operation may still commit | `forms` |
-| Two creation intents (Enter/Tab/blur/Add/token) | One catalogue option, no twin; the second resolves or drops | `creation`, `fallback`, `tokenization` |
+| Two creation intents (Enter/Tab/blur/Add/token) | One operation runs; a repeated intent is ignored rather than queued | `creation`, `fallback`, `tokenization` |
 | `dispose()` during guard/create/load | No mutation, no late `guarderror`/`createerror`/`loaderror`/`select` | `lifecycle`, `creation`, `guards`, `remote` |
 | Rebuild (`configure`/`upgrade`) while an operation is pending | Transient intent dropped; native selection and explicit order preserved | `lifecycle`, `combobox-element`, `declarative` |
-| External source mutation during an await | Result never overwrites newer native state; matching option selected instead of a twin | `sync`, `catalogue`, `guards`, `creation` |
+| Public value/catalogue mutation during an await | Result never overwrites newer native state; a matching option added through `addOption()` is selected instead of a twin | `sync`, `catalogue`, `guards`, `creation` |
 | Reset vs external native `selected` change | Native state re-read at the authority boundary, not inferred from the IDL property | `forms`, `sync` |
 | Duplicate values / labels | Every selection, chip, `remove` and `move` keys on the exact option identity | `identity`, `order`, `chips-remove`, `selection` |
 | `data-filtered` vs authored option markers | Only `data-filtered` is written and exactly restored; active row stays in ARIA | `picker-keyboard`, `lifecycle`, `filter-modes` |
@@ -329,7 +329,7 @@ A prior-art regression physically reorders selected `<option>`s; our tests delib
 - [x] add selected native option → enhanced selection updates.
 - [x] remove unselected option → selection unchanged (`sync.spec.js` external-sync sibling).
 - [x] remove selected option → selection updates according to native browser behavior.
-- [x] replace many options → one batched UI refresh (`observeSource` debounce).
+- [x] replace many options → one explicit batched UI refresh (`sync()` after the application mutation batch).
 - [x] update disabled/required/read-only after init → refresh/sync reflects it.
 - [x] syncing while search focused preserves focus/query unless contract says otherwise.
 
@@ -425,7 +425,7 @@ These scenarios ensure top-layer + floating placement handles difficult layout c
 No virtualization target, but avoid pathological work:
 
 - [x] init dozens of controls without repeated layout reads (`init.spec.js`: 36 controls enhance and dispose with zero page errors; layout-read instrumentation stays qualitative).
-- [x] 4k local options: one source mutation batch should not produce thousands of refreshes (batching proven with the `observeSource` debounce).
+- [x] 4k local options: one explicit source mutation batch should not produce thousands of refreshes (`sync()` is called once after the batch).
 - [ ] filtering avoids unnecessary DOM reconstruction — a profiling-gated optimization, explicitly a non-goal for 0.1 (see ARCHITECTURE.md non-goals).
 - [x] remote searches do not grow native select catalogue indefinitely (`remote.spec.js` transient-results test).
 

@@ -264,34 +264,6 @@ test.describe("State revalidated after an async guard", () => {
     await setup(page, "/test/fixtures/identity.html");
   });
 
-  test("remove() never mutates an option that moved to another select meanwhile", async ({ page }) => {
-    const state = await page.evaluate(async () => {
-      const source = document.createElement("select");
-      source.multiple = true;
-      source.add(new Option("A", "a", true, true));
-      const other = document.createElement("select");
-      other.multiple = true;
-      document.body.append(source, other);
-      let changes = 0;
-      source.addEventListener("change", () => changes++);
-      let finish;
-      const combo = new Combobox(source, {
-        guards: { remove: () => new Promise((resolve) => (finish = resolve)) },
-      });
-      const option = source.options[0];
-      const pending = combo.remove(option);
-      other.append(option);
-      finish(true);
-      return {
-        result: await pending,
-        stillSelected: option.selected,
-        other: [...other.selectedOptions].map((entry) => entry.value),
-        changes,
-      };
-    });
-    expect(state).toEqual({ result: false, stillSelected: true, other: ["a"], changes: 0 });
-  });
-
   test("an add guard selects a matching option that appeared meanwhile instead of creating a twin", async ({
     page,
   }) => {
@@ -316,8 +288,7 @@ test.describe("State revalidated after an async guard", () => {
       await tick(20);
       combo.input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
       await tick(10);
-      const external = new Option("New", "New");
-      source.add(external);
+      const external = combo.addOption({ value: "New", label: "New" });
       finish(true);
       await tick(30);
       const result = {
@@ -333,40 +304,57 @@ test.describe("State revalidated after an async guard", () => {
     expect(state).toEqual({ options: [["New", true]], externalSelected: true, creates: 0, changes: 1 });
   });
 
-  test("clear() resolves false when the selection emptied during its guard", async ({ page }) => {
+  test("addOption() keeps the typed single-select query used by a pending creation", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
     const state = await page.evaluate(async () => {
+      const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
       const source = document.createElement("select");
-      source.multiple = true;
-      source.add(new Option("A", "a", true, true));
+      source.innerHTML = `<option value="" selected></option>`;
       document.body.append(source);
-      let changes = 0;
-      source.addEventListener("change", () => changes++);
       let finish;
-      const combo = new Combobox(source, {
-        guards: { clear: () => new Promise((resolve) => (finish = resolve)) },
+      let guardStarted;
+      const ready = new Promise((resolve) => {
+        guardStarted = resolve;
       });
-      const pending = combo.clear();
-      source.options[0].selected = false;
+      let creates = 0;
+      source.addEventListener("combobox:create", () => creates++);
+      const combo = new Combobox(source, {
+        create: true,
+        guards: {
+          add: () => {
+            guardStarted();
+            return new Promise((resolve) => (finish = resolve));
+          },
+        },
+      });
+      combo.input.focus();
+      combo.input.value = "New";
+      combo.input.dispatchEvent(new Event("input", { bubbles: true }));
+      await tick(20);
+      combo.input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await ready;
+      const external = combo.addOption({ value: "New", label: "New" });
+      const textAfterAdd = combo.input.value;
       finish(true);
-      return { result: await pending, changes };
+      await tick(30);
+      const result = {
+        textAfterAdd,
+        options: [...source.options].map((option) => [option.value, option.selected]),
+        externalSelected: external.selected,
+        creates,
+      };
+      combo.dispose();
+      source.remove();
+      return result;
     });
-    expect(state).toEqual({ result: false, changes: 0 });
-  });
-});
-
-test("a reentrant beforeselect selection is authoritative and respects maxItems", async ({ page }) => {
-  await setup(page, "/test/fixtures/features.html");
-  test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
-  const state = await page.evaluate(() => {
-    const select = document.getElementById("twinlabels");
-    const combo = Combobox.getOrCreateInstance(select, { maxItems: 1 });
-    select.addEventListener("combobox:beforeselect", (event) => {
-      if (event.detail.item.value === "a") combo.select("b");
+    expect(state).toEqual({
+      textAfterAdd: "New",
+      options: [
+        ["", false],
+        ["New", true],
+      ],
+      externalSelected: true,
+      creates: 0,
     });
-    const accepted = combo.select("a");
-    return { accepted, values: [...select.selectedOptions].map((option) => option.value) };
   });
-  // A is superseded by B: it must not mutate the selection, and the cap holds.
-  expect(state.accepted).toBe(false);
-  expect(state.values).toEqual(["b"]);
 });

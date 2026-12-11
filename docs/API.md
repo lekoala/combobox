@@ -191,7 +191,7 @@ attribute → option table above is a commitment, not a proposal. The rule:
 Consequently these are intentionally **JS-only** and have no `<combo-box>`
 attribute: `create` (function form), `createFilter`, `tokenize`, `load`,
 `shouldLoad`, `filter`, `score`, `sort`, `guards`, `render`, `messages`,
-`coordinateSpace`, `observeSource`, `anchor`, and the `loadMore()` method. `maxItems`/`maxOptions`
+`coordinateSpace`, `anchor`, and the `loadMore()` method. `maxItems`/`maxOptions`
 are documented separately: `maxItems` caps selection, `maxOptions` caps rendered
 rows (see Core options above).
 
@@ -247,7 +247,6 @@ configuration, not application metadata.
   loadOnEmpty: false,
 
   selectionOrder: "source", // source | selected
-  observeSource: false,     // opt-in MutationObserver -> debounced sync()
   anchor: null,             // optional consumer-authored HTMLElement
   coordinateSpace: "viewport",  // viewport | document (JS-only)
 
@@ -530,25 +529,20 @@ Concretely:
 
 ### `sync()`
 
-Refresh from externally-mutated native DOM. `sync()` also drops transient `setResults()` results back to the source catalogue, so it remains the explicit escape hatch for arbitrary mutations.
+Refresh from externally-mutated native DOM. `sync()` also drops transient `setResults()` results back to the source catalogue, so it is the explicit synchronization point for catalogue and selection changes made outside the API.
 
-`observeSource: true` (default `false`) adds an opt-in, debounced MutationObserver that calls `sync()` once per batch. It watches:
+There is no MutationObserver option: direct DOM mutation is not implicitly tracked. Use the supported paths instead:
 
-- the select's `<option>`/`<optgroup>` structure and its `selected`/`disabled`/`required`/`readonly` attributes;
-- the select's `aria-label`, `aria-labelledby` and `aria-describedby` attributes;
-- the `disabled` attribute of every ancestor `<fieldset>` of a select (present at init), so toggling it re-renders the chip remove buttons and the interaction lock;
-- the `<datalist>`'s `<option>` set for input-backed comboboxes (the catalogue stays discoverable by id while the input's native `list` liaison is temporarily removed).
+- `addOption()` for one catalogue addition (synchronous and immediately projected);
+- `setOptions()` for catalogue replacement;
+- `sync()` after direct `<option>`/`<optgroup>`/datalist structure or programmatic `option.selected` changes;
+- `refresh()` after naming/state changes (`aria-label`, `aria-labelledby`, `aria-describedby`, `required`, `readonly`, fieldset state) when transient results must be preserved.
 
-Accessible-name-only mutations use `refresh()` and preserve transient results;
-catalogue/state mutations use `sync()` and return to source-backed results.
-Engine-driven mutations are not observed (the engine drops/reconnects the observer around its own writes and refreshes from source anyway), and the search input keeps focus and its query during an external sync. Two platform boundaries apply:
-
-- `multiple` is deliberately **not** observed — the value model is fixed at init time; toggling it after init requires re-initialization;
-- a programmatic `option.selected = true/false` is a live-property change, not an attribute/structural mutation, so MutationObserver cannot see it — call `sync()` for programmatic selection changes. `observeSource` covers structural changes and attribute-level source state only.
+`multiple` is fixed at init time; toggling it requires re-initialization. A native `change` event on the source is also treated as an external value commit and refreshes the projection, because native form semantics may legitimately produce that event.
 
 ### `readonly`
 
-`readonly` is not a native `<select>` concept, but the engine accepts it as a declarative interaction lock. It is reflected onto the interaction input (`refresh()`/`sync()` keep it current) and observed on the source like `disabled`. On a `readonly` select the **user interaction** is locked: focus and keyboard navigation never open the picker, chips render without a remove button, and `Backspace`/`Delete`, `toggleSelected`, picker clicks and `createOnBlur` never mutate the selection; chip keyboard reorder (`Alt+Arrow/Home/End`) is locked too. The same interaction lock applies to a natively disabled source, including one inside a `<fieldset disabled>` (`:disabled`, not only the `disabled` attribute), which also disables the interaction input. The engine only writes `disabled` onto the interaction input for what it does not already inherit: a generated input sharing the source's `<fieldset>` follows it natively, so re-enabling the fieldset re-enables the input immediately. Chip remove buttons are rendered from the lock state, so after toggling an ancestor fieldset call `refresh()` (or enable `observeSource`). The **programmatic API is untouched** — `select()`, `remove()` and `clear()` still work exactly as on a `disabled` source, because the lock targets interaction, not the JS surface. A native `<input list readonly>` is locked the same way: focus and keyboard never open the picker, so the user cannot change its value through it, while `select()`/`clear()` keep working.
+`readonly` is not a native `<select>` concept, but the engine accepts it as a declarative interaction lock. It is reflected onto the interaction input when `refresh()`/`sync()` re-read the source. On a `readonly` select the **user interaction** is locked: focus and keyboard navigation never open the picker, chips render without a remove button, and `Backspace`/`Delete`, `toggleSelected`, picker clicks and `createOnBlur` never mutate the selection; chip keyboard reorder (`Alt+Arrow/Home/End`) is locked too. The same interaction lock applies to a natively disabled source, including one inside a `<fieldset disabled>` (`:disabled`, not only the `disabled` attribute), which also disables the interaction input. The engine only writes `disabled` onto the interaction input for what it does not already inherit: a generated input sharing the source's `<fieldset>` follows it natively, so re-enabling the fieldset re-enables the input immediately. Chip remove buttons are rendered from the lock state, so after toggling an ancestor fieldset call `refresh()`. The **programmatic API is untouched** — `select()`, `remove()` and `clear()` still work exactly as on a `disabled` source, because the lock targets interaction, not the JS surface. A native `<input list readonly>` is locked the same way: focus and keyboard never open the picker, so the user cannot change its value through it, while `select()`/`clear()` keep working.
 
 ## Remote
 
@@ -595,19 +589,22 @@ and `FormData` do not change, and no `input`, `change` or `combobox:select`
 fires (even at `maxItems`). A match that is not selected is selected through the
 normal `beforeselect`/native commit path, and selecting it is still gated by
 `create`/`createFilter` outside tokenization.
-Only one creation runs at a time: a repeated Enter/Tab/blur (or Add click) while
-`create()` is pending waits for it and then resolves the term against the option
-just created, so it never creates a twin. A successful materialized creation
-runs a single post-commit search (owned by the selection commit), so it triggers
-one `beforefilter`/`filter` pair and at most one remote load, not two.
-After each asynchronous guard or create callback, creation rechecks the original
-edit and exact native selection. A newer edit or selection, disposal, or a source
-that has become readonly or disabled (including through a fieldset) discards the
-stale result without adding an option or emitting selection/creation value events.
-This also applies to the fallback Add control; newer text remains editable.
-Complete separator tokens remain queued when typing continues: they commit in
-sequence without clearing newer text, and only the latest input batch writes
-its trailing remainder.
+Only one creation runs at a time. A repeated Enter/Tab/blur (or Add click) while
+`create()` is pending is ignored rather than queued; issue a fresh intent after
+the operation finishes. While creation or a token batch is pending, the
+interaction input is temporarily `readonly`, so typing cannot interleave with
+the batch. `create()` and async guards are preparation: they may resolve server
+data or business authorization, but the local native mutation is synchronous
+once they settle. A successful materialized creation runs a single post-commit
+search (owned by the selection commit), so it triggers one
+`beforefilter`/`filter` pair and at most one remote load, not two.
+After each asynchronous preparation step, creation rechecks the original edit
+and exact native selection. A newer programmatic edit or selection, disposal,
+or a source that has become readonly or disabled (including through a fieldset)
+discards the stale result without adding an option or emitting
+selection/creation value events. This also applies to the fallback Add control;
+newer text remains editable. Complete separator tokens commit strictly in
+sequence within one batch, and the batch owns the trailing remainder write.
 The native fallback has no picker or loading row; its Add input and button
 mirror the select's `:disabled` state (at init and on `refresh()`/`sync()`) and
 refuse interaction on a disabled select; its Add input uses the
@@ -689,8 +686,9 @@ separators: parseSeparators(",|;"),
 ```
 
 - Separators are **full strings**, matched longest-first (`",|;"` ⇒ `[",", ";"]`); the attribute form is pipe-delimited.
-- Tokens are processed strictly sequentially — `existing → guard → create → select`, never `Promise.all` — and `maxItems` is re-evaluated between tokens (`maxOptions` is unrelated). Batches from successive `input` events are serialized behind the running batch, so typing during a pending async creation cannot overshoot `maxItems`.
+- Tokens are processed strictly sequentially — `existing → guard → create → select`, never `Promise.all` — and `maxItems` is re-evaluated between tokens (`maxOptions` is unrelated). One batch runs at a time; the interaction input is temporarily `readonly` while it runs, so typing cannot interleave or overshoot `maxItems`. A repeated batch intent is ignored rather than queued.
 - A refused token (vetoed selection, guard refusal, `maxItems` reached) is **not consumed**: its text stays in the input along with the unprocessed remainder.
+- A public value mutation started from a native value notification after a successful token ends the batch's authority; the newer mutation owns the input and the unprocessed tokens are not consumed by the stale batch.
 - With a custom `tokenize`, a partial refusal preserves the **entire original batch**,
   including already-accepted tokens: the callback may transform tokens and supplies
   no source offsets for a lossless partial cut. Accepted choices remain selected.
@@ -814,7 +812,7 @@ toggle. Reaching `maxItems` never blocks a deselection; it only blocks additions
 - `remove(valueOrOption)` takes an exact `<option>` (e.g. the one behind a chip) or a
   string (the first selected occurrence in the current order).
 - `addOption()` always appends a new native option — it never dedupes by `value` — unless
-  `item.option` is passed, in which case that exact option is adopted.
+  `item.option` is passed, in which case that exact option is adopted. The addition is synchronous and immediately projected (unlike direct DOM mutation, which needs `sync()`).
 - `addOption(item, { selected: true })` changes live selection only; it never
   changes `defaultSelected` or rewrites the baseline used by `form.reset()`.
 - The display label of a native option is its `label` property (the `label`
@@ -827,7 +825,7 @@ toggle. Reaching `maxItems` never blocks a deselection; it only blocks additions
   `setOptions()` when `allow-empty-option` admits it; otherwise those APIs throw
   / skip it so the placeholder convention stays the single-select default.
 
-`remove()` and `clear()` are async because they can await `guards`; they resolve `false` when refused (voluntary `false`, `before*` veto, disposed instance) and **reject** when a guard throws. A guard that is still pending when `dispose()` runs resolves `false` and mutates nothing. Ownership, eligibility and selection are re-checked after the guard and after the synchronous `before*` event (which may itself call `dispose()`): an option moved to another select, already deselected by a concurrent `remove()`, or a selection emptied meanwhile resolves `false` without native events.
+`remove()` and `clear()` are async because they can await `guards`; they resolve `false` when refused (voluntary `false`, `before*` veto, disposed instance) and **reject** when a guard throws. A guard that is still pending when `dispose()` runs resolves `false` and mutates nothing. Ownership, eligibility and selection are re-checked after the asynchronous guard and after the synchronous `before*` decision point. Disposal remains a lifecycle transition and may happen there; ordinary mutation from the listener is unsupported. An option already deselected by a newer public mutation resolves `false` without native events.
 
 `clear()` on a **multiple** select deselects every selectable option. On a
 **single** select it deselects the current option and the browser collapses the
@@ -907,6 +905,10 @@ lifecycle/value events live on the source element.
 | `beforefilter` | interaction input | yes | yes |
 | `filter` | interaction input | yes | no |
 | `combobox:*` (all others) | source element | yes | see below |
+
+All cancellable events are synchronous, cancellation-only decision points. Mutating the component, starting a search or changing native state from inside a `before*` listener is unsupported rather than a second mutation authority. The one intentional exception is a cancelled `beforefilter`: cancellation transfers filtering to the application, which may provide results with `setResults()` and apply them with `applyFilter()`.
+
+A completed-operation notification (`combobox:select`, `combobox:create`, `combobox:remove`, `combobox:clear`, `combobox:reorder`) fires after the operation's local commit and value projection. A stale asynchronous preparation emits no such notification.
 
 `beforefilter` also mirrors Open UI by exposing `event.query` directly in
 addition to `event.detail.query`. For a select-backed combobox the interaction
@@ -1021,5 +1023,5 @@ Resolved during design; kept as an audit trail:
 - `init(root, selector?, options?)`: type-dispatched overloads, discovery/creation only, idempotent (returned instance is never reconfigured);
 - `tabSelect`: JS option, default `false`; when enabled Tab commits like Enter and only `preventDefault()`s when a commit is possible; IME composition falls through to native Tab.
 - ordered-mode keyboard reorder: `Alt+ArrowLeft/Right` and `Alt+Home/End` on a focused chip, status-region position announcement;
-- automatic DOM sync: opt-in `observeSource` (default `false`), debounced `sync()`, internal mutations suppressed (programmatic `.selected` changes and `multiple` toggles are intentionally out of the observer — see `sync()`);
+- DOM synchronization is explicit: `addOption()`/`setOptions()` project immediately, direct catalogue or programmatic selection mutations call `sync()`, and there is no MutationObserver mode (see `sync()`);
 - distribution shape: `src/index.js` barrel + `src/define.js` side-effect entry + generated classic `dist/combobox.js` + all-in-one `dist/combobox.standalone.min.js` (`@lekoala/combobox/standalone`) — see README's integration section;

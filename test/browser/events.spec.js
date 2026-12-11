@@ -62,6 +62,38 @@ test.describe("Native value events", () => {
     expect(state.selected).toEqual([]);
   });
 
+  test("a nested external change refreshes the value projection", async ({ page }) => {
+    await setup(page, IDENTITY);
+    test.skip(!(await modernSupported(page)), MODERN);
+    const state = await page.evaluate(async () => {
+      const form = document.createElement("form");
+      form.innerHTML = `<select name="choice" multiple>
+        <option value="a" selected>A</option>
+        <option value="x">X</option>
+      </select>`;
+      document.body.append(form);
+      const select = form.querySelector("select");
+      const combo = Combobox.getOrCreateInstance(select);
+      let reentered = false;
+      select.addEventListener("input", () => {
+        if (reentered) return;
+        reentered = true;
+        select.querySelector('option[value="x"]').selected = true;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await combo.remove("a");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const result = {
+        chips: [...document.querySelectorAll(".cb-chip")].map((chip) => chip.getAttribute("data-value")),
+        selected: combo.getSelectedValues(),
+      };
+      combo.dispose();
+      form.remove();
+      return result;
+    });
+    expect(state).toEqual({ chips: ["x"], selected: ["x"] });
+  });
+
   test("clear() on an already-empty combobox fires nothing", async ({ page }) => {
     await setup(page, IDENTITY);
     test.skip(!(await modernSupported(page)), MODERN);
