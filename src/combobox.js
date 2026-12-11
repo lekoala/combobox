@@ -101,23 +101,23 @@ import {
  */
 
 /**
- * async create callback.
- * @typedef {(label: string, context: CreateContext) => Promise<any>} CreateCallback
+ * Create callback. A direct result is a local synchronous creation; a Promise
+ * is asynchronous preparation followed by the same synchronous local commit.
+ * @typedef {(label: string, context: CreateContext) => any} CreateCallback
  */
 
 /**
- * Context passed to mutation guards. Enhanced mode and creatable fallback
- * provide their interaction input; a native fallback with no Add control has
- * no honest input to expose and reports `null`.
+ * Context passed to the creation guard. Enhanced mode and creatable fallback
+ * provide the interaction input that initiated creation.
  * @typedef {Object} GuardContext
  * @property {AbortSignal} signal
  * @property {Combobox} combobox
  * @property {ComboboxSource} source
- * @property {HTMLInputElement | null} input
+ * @property {HTMLInputElement} input
  */
 
 /**
- * Guard callback for `add`/`remove`/`clear`. A resolved `false` refuses the
+ * Guard callback for `add`. A resolved `false` refuses the
  * change; any other resolved value allows it. A thrown/rejected value is
  * surfaced as an application error (guards distinguish `false` from rejection).
  * @typedef {(payload: any, context: GuardContext) => Promise<boolean | void> | boolean | void} GuardCallback
@@ -182,7 +182,7 @@ const DEFAULTS = {
   toggleSelected: false, // when true, multiple shows selected rows and Enter/click deselects them
   labelField: undefined,
   valueField: undefined,
-  guards: {}, // async add/remove/clear guards
+  guards: {}, // async creation guard
   selectionOrder: "source", // source | selected
   coordinateSpace: "viewport", // viewport | document: picker coordinate space, read once per opening
   sort: null,
@@ -238,6 +238,14 @@ function emit(target, type, detail = {}, { cancelable = false } = {}) {
 
   target.dispatchEvent(event);
   return event;
+}
+
+/**
+ * @param {*} value
+ * @returns {value is Promise<*>}
+ */
+function isThenable(value) {
+  return value != null && typeof value.then === "function";
 }
 
 /**
@@ -358,13 +366,12 @@ const SOURCE_ATTRS = ["aria-hidden", "tabindex", "aria-invalid"];
  */
 
 /**
- * Async guards keyed by lifecycle phase. `false` is a voluntary refusal that
- * mutates nothing; a rejected promise is an application error surfaced via
- * `combobox:guarderror`.
+ * Async creation guard. `false` is a voluntary refusal that mutates nothing;
+ * a rejected promise is an application error surfaced via `combobox:guarderror`.
+ * Removal and clearing have no async guard: applications own confirmation
+ * workflows and then call the synchronous mutation API.
  * @typedef {Object} GuardMap
  * @property {GuardCallback} [add]
- * @property {GuardCallback} [remove]
- * @property {GuardCallback} [clear]
  */
 
 /**
@@ -494,9 +501,9 @@ export class Combobox {
   // ignored rather than queued behind an unrelated async business operation.
   #creationActive = false;
 
-  // Nested creation/token operations may both lock typing. The lock is counted
-  // so refreshes cannot clear it while an async preparation is in flight.
-  #interactionLockCount = 0;
+  // Only actual remote creation preparation locks typing. Refresh must not
+  // clear that lock while the preparation is in flight.
+  #creationInputLocked = false;
 
   // Validity has three separate levels; never merge them:
   // - #alive(): the instance still owns its source (lifecycle);
@@ -1749,7 +1756,7 @@ export class Combobox {
 
   /**
    * Commit one row activation (click, keyboard, toggle). A toggleSelected row
-   * is deselected through the guarded remove path; any other row selects.
+   * is deselected through the synchronous remove path; any other row selects.
    * @param {import("./helpers.js").ComboboxItem} item
    */
   #activateItem(item) {
@@ -1817,14 +1824,7 @@ export class Combobox {
       // The chip's exact option is authoritative (duplicate values share a
       // data-value but never an option). data-value is only a fallback.
       const option = this.#chipOptions.get(chip);
-      void this.remove(option ?? chip.dataset.value ?? "").then(
-        (removed) => {
-          if (removed) this.#focusInputWithoutReopen();
-          // A rejected guard already emitted `combobox:guarderror`; the
-          // interaction path must not turn it into an unhandled rejection.
-        },
-        () => {},
-      );
+      if (this.remove(option ?? chip.dataset.value ?? "")) this.#focusInputWithoutReopen();
       return;
     }
     if (event.type === "keydown") {
@@ -1985,7 +1985,7 @@ export class Combobox {
       const last = selected[selected.length - 1];
       if (last && !isOptionDisabled(last)) {
         event.preventDefault();
-        void this.remove(last).catch(() => {});
+        this.remove(last);
       }
     }
   }
@@ -2516,21 +2516,14 @@ export class Combobox {
     if (event.key === "Delete" || event.key === "Backspace") {
       event.preventDefault();
       if (this.#isLocked()) return;
-      void this.remove(item.option ?? item.value).then(
-        (removed) => {
-          if (!removed) return;
-          queueMicrotask(() => {
-            const remaining = /** @type {HTMLElement[]} */ (
-              Array.from(this.#chipsEl()?.querySelectorAll(".cb-chip") || [])
-            );
-            remaining[Math.min(index, remaining.length - 1)]?.focus();
-            if (!remaining.length) this.#focusInputWithoutReopen();
-          });
-          // A rejected guard already emitted `combobox:guarderror`; the
-          // interaction path must not turn it into an unhandled rejection.
-        },
-        () => {},
-      );
+      if (!this.remove(item.option ?? item.value)) return;
+      queueMicrotask(() => {
+        const remaining = /** @type {HTMLElement[]} */ (
+          Array.from(this.#chipsEl()?.querySelectorAll(".cb-chip") || [])
+        );
+        remaining[Math.min(index, remaining.length - 1)]?.focus();
+        if (!remaining.length) this.#focusInputWithoutReopen();
+      });
       return;
     }
 
@@ -2679,7 +2672,7 @@ export class Combobox {
   /**
    * GitHub-topics style toggle for multiple selects: when `toggleSelected` is
    * on, an already-selected row stays visible and Enter/click deselects it
-   * through the normal guarded `remove()` path (guards + `beforeremove`,
+   * through the normal synchronous `remove()` path (`beforeremove`,
    * native `input`/`change`, picker stays open). The manipulated row keeps
    * the active state instead of falling back to the first row. Single
    * selects, disabled rows and programmatic `select()` never toggle.
@@ -2691,22 +2684,13 @@ export class Combobox {
     const option = item.option instanceof HTMLOptionElement ? item.option : this.#findOption(item.value);
     if (!option?.selected || isOptionDisabled(option) || this.#isLocked()) return false;
     const snapshot = this.#positionSnapshot(item);
-    void (async () => {
-      let removed = false;
-      try {
-        removed = await this.remove(option);
-      } catch {
-        // A rejected guard already emitted `combobox:guarderror`.
-      }
-      if (!removed) return;
-      this.#restorePosition(snapshot);
-    })();
+    this.#removeOption(option, { finalize: () => this.#restorePosition(snapshot) });
     return true;
   }
 
   /**
    * @param {import("./helpers.js").ComboboxItem} item
-   * @param {{ materialize?: boolean, keepQuery?: boolean }} [options] `keepQuery`
+   * @param {{ materialize?: boolean, keepQuery?: boolean, finalize?: () => void }} [options] `keepQuery`
    *   is an intent argument for toggleSelected row activation (Enter/click/Tab
    *   on a visible row): the filter text is kept and the new state is
    *   reflected with refresh() instead of a new search. Never an instance
@@ -2714,7 +2698,7 @@ export class Combobox {
    * @returns {SelectionCommit | false} The commit result, or false when the
    *   item was already selected / ineligible.
    */
-  #selectItem(item, { materialize = true, keepQuery = false } = {}) {
+  #selectItem(item, { materialize = true, keepQuery = false, finalize = undefined } = {}) {
     if (item.disabled) return false;
 
     let option = null;
@@ -2749,7 +2733,7 @@ export class Combobox {
       return false;
     }
 
-    return this.#commitItemSelection(option, item, { keepQuery });
+    return this.#commitItemSelection(option, item, { keepQuery, finalize });
   }
 
   /**
@@ -2809,10 +2793,10 @@ export class Combobox {
    * @param {import("./helpers.js").ComboboxItem} item
    * @param {HTMLOptionElement | null} option Exact option to select, or null
    *   to materialize one after the gate (select-backed only)
-   * @param {{ keepQuery?: boolean }} [options]
+   * @param {{ keepQuery?: boolean, finalize?: () => void }} [options]
    * @returns {SelectionCommit}
    */
-  #commitItemSelection(option, item, { keepQuery = false } = {}) {
+  #commitItemSelection(option, item, { keepQuery = false, finalize = undefined } = {}) {
     if (this.isSelect && option) item = { ...item, option, selected: true };
     // Commit preconditions are evaluated before the synchronous gate. The
     // gate is cancellation-only; mutating the component from it is unsupported
@@ -2867,7 +2851,7 @@ export class Combobox {
         // gate above still ran, then only native state and value events.
         selectOption.selected = true;
         this.#rememberSelection(selectOption);
-        commitEpoch = this.#commit();
+        commitEpoch = this.#commit(finalize);
       } else if (this.isMultiple) {
         // A toggleSelected row activation is a state change at constant
         // query: keep the filter text and reflect the new state with
@@ -2877,26 +2861,32 @@ export class Combobox {
         selectOption.selected = true;
         this.#rememberSelection(selectOption);
         if (!keepQuery) this.#inputEl().value = "";
-        commitEpoch = this.#commit();
-        if (this.#suppressReopen) {
-          if (snapshot) this.#restorePosition(snapshot);
-        } else if (this.#closeOnSelect()) this.hide();
-        else if (snapshot) {
-          this.#restorePosition(snapshot);
-        } else this.search("", { show: true, reason: "select" });
+        commitEpoch = this.#commit(() => {
+          if (this.#suppressReopen) {
+            if (snapshot) this.#restorePosition(snapshot);
+          } else if (this.#closeOnSelect()) this.hide();
+          else if (snapshot) {
+            this.#restorePosition(snapshot);
+          } else this.search("", { show: true, reason: "select" });
+          finalize?.();
+        });
       } else {
         // Select the exact option rather than assigning source.value, so a
         // duplicate value keeps its own label and selectedIndex.
         selectOption.selected = true;
         this.#selectionOrder = [selectOption];
         this.#inputEl().value = item.label;
-        commitEpoch = this.#commit();
-        if (this.#closeOnSelect()) this.hide();
+        commitEpoch = this.#commit(() => {
+          if (this.#closeOnSelect()) this.hide();
+          finalize?.();
+        });
       }
     } else {
       this.source.value = item.value;
-      commitEpoch = this.#commit();
-      this.hide();
+      commitEpoch = this.#commit(() => {
+        this.hide();
+        finalize?.();
+      });
     }
 
     // Native input/change handlers run before combobox:select and may dispose
@@ -2916,7 +2906,7 @@ export class Combobox {
    * match always wins over materializing a new option.
    *
    *   eligibility (callers use `#mayConsume` for Enter/Tab/create row/blur)
-   *   → wait for the creation in flight
+   *   → ignore the intent when another creation is in flight
    *   → revalidate the intent
    *   → existing match (already selected: idempotent success; otherwise select)
    *   → canCreate → guards.add → combobox:beforecreate → async create
@@ -2929,19 +2919,44 @@ export class Combobox {
    * may select any existing native match even when creation is disabled.
    * @param {string} label
    * @param {{ input?: HTMLInputElement, token?: boolean, fallback?: boolean }} [options]
-   * @returns {Promise<CreationOutcome | null>}
+   * @returns {CreationOutcome | Promise<CreationOutcome | null> | null} A
+   *   direct outcome for a fully local creation, otherwise its Promise.
    */
-  async #create(label, { input = this.#inputEl(), token = false, fallback = false } = {}) {
+  #create(label, { input = this.#inputEl(), token = false, fallback = false } = {}) {
     const term = String(label ?? "").trim();
     if (!term) return null;
 
-    const edit = this.#editEpoch;
-    const value = input.value;
     // Captured before starting the single-flight creation operation.
     const isCurrent = this.#creationIntent(input);
+    // Mutation-specific cleanup is committed with the mutation itself, before
+    // its native notifications. The fallback has no picker projection to clear
+    // its Add control; enhanced creation clears the consumed draft after the
+    // single-select label projection (the historical creation contract).
+    const finalize =
+      fallback && !token
+        ? () => {
+            input.value = "";
+            input.focus();
+          }
+        : !fallback && !token && this.isMultiple && this.#suppressReopen
+          ? () => {
+              input.value = "";
+              this.refresh();
+              this.hide();
+            }
+          : undefined;
+    const createdFinalize =
+      !fallback && !token
+        ? () => {
+            // Blur creation owns both the draft cleanup and the picker close in
+            // `finalize`, so they are final before native notifications for
+            // existing matches as well as brand-new options.
+            if (this.isMultiple && this.#suppressReopen) return;
+            input.value = "";
+          }
+        : undefined;
 
-    /** @type {CreationOutcome | null} */
-    const result = await this.#serializeCreation(async () => {
+    const operation = () => {
       if (!isCurrent()) return null;
 
       const existing = this.#findCreateMatch(term);
@@ -2962,7 +2977,7 @@ export class Combobox {
         if (!token && !this.#canCreate(term, input)) return null;
         // #selectItem owns the full UI for a fresh selection and reports the
         // authority its commit produced.
-        const selection = this.#selectItem(existing, { keepQuery: token });
+        const selection = this.#selectItem(existing, { keepQuery: token, finalize });
         if (selection === false || !selection.committed) return null;
         return {
           kind: "selected",
@@ -2973,88 +2988,43 @@ export class Combobox {
       }
 
       if (!this.#canCreate(term, input)) return null;
-      const created = await this.#runCreation(term, input, { token, fallback });
-      if (!created) return null;
-      return {
-        kind: created.materialized ? "created" : "selected",
-        option: created.item.option,
-        item: created.item,
-        commitEpoch: created.commitEpoch,
+      const created = this.#runCreation(term, input, { token, fallback, finalize, createdFinalize });
+      const outcome = (/** @type {any} */ preparation) => {
+        if (!preparation) return null;
+        return {
+          kind: preparation.materialized ? "created" : "selected",
+          option: preparation.item.option,
+          item: preparation.item,
+          commitEpoch: preparation.commitEpoch,
+        };
       };
-    }, input);
-
-    if (!result) return null;
-    const notifyCreated = () => {
-      if (result.kind === "created" && this.#alive()) {
-        emit(this.source, "combobox:create", { combobox: this, item: result.item });
-      }
+      return isThenable(created) ? created.then(outcome) : outcome(created);
     };
 
-    // Token batches own their aggregate remainder; one token's selection is
-    // already final when its creation notification fires.
-    if (token) {
-      notifyCreated();
-      return result;
-    }
-
-    if (fallback) {
-      // The fallback Add control's cleanup is part of the operation, not work
-      // performed after its notification.
-      if (
-        result.option &&
-        this.#alive() &&
-        !this.#isLocked() &&
-        !this.#resetPending &&
-        edit === this.#editEpoch &&
-        this.#commitEpoch === result.commitEpoch &&
-        input.value === value
-      ) {
+    const result = /** @type {CreationOutcome | Promise<CreationOutcome | null> | null} */ (
+      this.#serializeCreation(operation)
+    );
+    const finish = (/** @type {CreationOutcome | null} */ outcome) => {
+      if (!outcome) return null;
+      if (outcome.kind === "idempotent") {
+        // A token batch owns the original input until it computes its remainder:
+        // an already-selected token is consumed without touching that draft.
+        if (token) return outcome;
+        // No native mutation and no creation notification: consume the draft and
+        // reflect that state directly. This must not start a remote load.
         input.value = "";
-        input.focus();
+        if (!this.#suppressReopen) {
+          if (this.isMultiple) this.refresh();
+          else this.hide();
+        }
+        return outcome;
       }
-      notifyCreated();
-      return result;
-    }
-
-    // #selectItem already performed the commit and the UI transition.
-    if (result.kind === "selected") return result;
-
-    // Enhanced cleanup is part of the pipeline outcome when the commit still
-    // owns interaction state. Even when a newer public mutation wins that
-    // cleanup, the materialized creation itself already committed and is
-    // notified; only stale preparation or disposal stays silent.
-    const finish = () => {
-      notifyCreated();
-      return result;
+      if (outcome.kind === "created" && this.#alive()) {
+        emit(this.source, "combobox:create", { combobox: this, item: outcome.item });
+      }
+      return outcome;
     };
-    if (!this.#alive() || this.#isLocked() || this.#resetPending) return finish();
-    if (this.#editEpoch !== edit) return finish();
-    // A fresh creation commits once; an idempotent match commits nothing. The
-    // pipeline reported the resulting authority, so this is a plain equality.
-    if (this.#commitEpoch !== result.commitEpoch) return finish();
-    const expected = result.kind === "created" ? (this.isMultiple ? "" : result.item.label) : value;
-    if (input.value !== expected) return finish();
-
-    input.value = "";
-    if (result.kind === "idempotent") {
-      // No native mutation: reflect the emptied query without a new search
-      // (a remote load must not run for a no-op).
-      if (!this.#suppressReopen) {
-        if (this.isMultiple) this.refresh();
-        else this.hide();
-      }
-      return finish();
-    }
-    if (this.isMultiple) {
-      // #commitItemSelection already ran the post-commit transition: it
-      // searched the emptied query or closed the picker. Only a blur-created
-      // commit suppresses that transition and needs a local refresh, so no
-      // second search is started here.
-      if (this.#suppressReopen) this.refresh();
-    } else {
-      this.hide();
-    }
-    return finish();
+    return isThenable(result) ? result.then(finish) : finish(result);
   }
 
   /**
@@ -3062,8 +3032,8 @@ export class Combobox {
    * `#commitEpoch` covers every authority change (native value events,
    * programmatic selection, effective form reset), so a reset invalidates a
    * pending creation even when it restores the same selected options.
-   * Creation locks the interaction input while it runs; a programmatic value
-   * change is still a newer intent and invalidates the pending operation.
+   * Asynchronous preparation may lock the interaction input; a programmatic
+   * value change is still a newer intent and invalidates the pending operation.
    * @param {HTMLInputElement} input
    * @returns {() => boolean}
    */
@@ -3084,19 +3054,20 @@ export class Combobox {
 
   /**
    * Temporarily make an interaction input readonly. This prevents concurrent
-   * typing while an async creation/token batch is in flight; programmatic
-   * writes remain possible and are treated as intent invalidation.
+   * typing while remote creation preparation is in flight; programmatic writes
+   * remain possible and are treated as intent invalidation. One creation runs
+   * at a time, so no nested lock count is needed.
    * @param {HTMLInputElement} input
    * @returns {() => void}
    */
   #lockInteractionInput(input) {
-    this.#interactionLockCount++;
+    this.#creationInputLocked = true;
     input.readOnly = true;
     return () => {
-      this.#interactionLockCount = Math.max(0, this.#interactionLockCount - 1);
+      this.#creationInputLocked = false;
       // dispose() already restored the authored input state; an async
       // continuation must not write to an element the engine no longer owns.
-      if (this.#alive() && this.#interactionLockCount === 0) input.readOnly = this.#isReadonly();
+      if (this.#alive()) input.readOnly = this.#isReadonly();
     };
   }
 
@@ -3104,79 +3075,189 @@ export class Combobox {
    * Run at most one creation operation per instance. A repeated
    * Enter/Tab/blur/Add while a creation is pending is ignored instead of
    * queueing a suspended mutation behind unrelated async business work.
+   * A fully local operation finishes synchronously and never locks the input;
+   * only an actual Promise locks it while remote preparation is pending.
    * Intentional catalogue duplicates are untouched.
    * @template T
-   * @param {() => Promise<T>} operation
-   * @param {HTMLInputElement} input
-   * @returns {Promise<T | null>} Null when the operation was not started.
+   * @param {() => T | Promise<T>} operation
+   * @returns {T | Promise<T | null> | null} Null when the operation was not started.
    */
-  async #serializeCreation(operation, input) {
+  #serializeCreation(operation) {
     if (this.#creationActive || !this.#alive()) return null;
     this.#creationActive = true;
-    const unlock = this.#lockInteractionInput(input);
+    /** @type {T | Promise<T>} */
+    let result;
     try {
-      return await operation();
-    } finally {
+      result = operation();
+    } catch (error) {
       this.#creationActive = false;
-      unlock();
+      throw error;
     }
+    if (!isThenable(result)) {
+      this.#creationActive = false;
+      return result;
+    }
+    return result.then(
+      (value) => {
+        this.#creationActive = false;
+        return value;
+      },
+      (error) => {
+        this.#creationActive = false;
+        throw error;
+      },
+    );
   }
 
   /**
    * Guard/create half of the pipeline, run once the caller resolved the match
-   * and allowed creation. Materialization goes through `addOption` so group/
-   * disabled/`allowEmptyOption` rules are identical on every path.
+   * and allowed creation. Preparation is synchronous until an actual Promise
+   * appears: a local guard/create result never suspends the mutation, while a
+   * Promise is remote preparation followed by the same synchronous commit.
+   * Materialization goes through `addOption` so group/disabled/
+   * `allowEmptyOption` rules are identical on every path.
    * @param {string} label
    * @param {HTMLInputElement} input
-   * @param {{ fallback?: boolean, token?: boolean }} [options]
-   * @returns {Promise<{ item: import("./helpers.js").ComboboxItem & { option: HTMLOptionElement }, commitEpoch: number, materialized: boolean } | null>}
+   * @param {{ fallback?: boolean, token?: boolean, finalize?: () => void, createdFinalize?: () => void }} [options]
+   * @returns {any} The creation result, a Promise for it, or null.
    */
-  async #runCreation(label, input, { fallback = false, token = false } = {}) {
+  #runCreation(
+    label,
+    input,
+    { fallback = false, token = false, finalize = undefined, createdFinalize = undefined } = {},
+  ) {
     const isCurrent = this.#creationIntent(input);
-    const guard = await this.#runGuard("add", { label }, input);
-    if (!guard.ok || !isCurrent()) return null;
+    /** @type {(() => void) | null} */
+    let unlockInput = null;
+    const lockInput = () => {
+      // A callback may dispose the instance before returning its Promise. A
+      // dead engine must not relock the input that dispose() just restored.
+      if (unlockInput || !this.#alive()) return;
+      unlockInput = this.#lockInteractionInput(input);
+    };
+    const releaseInput = () => {
+      const unlock = unlockInput;
+      unlockInput = null;
+      unlock?.();
+    };
+    const finishCreated = (/** @type {any} */ result) => {
+      // Preparation ends before validation and the synchronous native commit:
+      // native input/change listeners never observe the preparation lock.
+      releaseInput();
+      return this.#finishCreatedResult(label, result, isCurrent, {
+        token,
+        finalize,
+        createdFinalize,
+      });
+    };
+    const fail = (/** @type {any} */ error) => {
+      releaseInput();
+      return this.#creationError(label, error);
+    };
+    const guard = this.#runGuard("add", { label }, input);
+    const afterGuard = (/** @type {{ ok: boolean, refused?: boolean, error?: any }} */ verdict) => {
+      if (!verdict.ok || !isCurrent()) {
+        releaseInput();
+        return null;
+      }
 
-    const before = emit(
-      this.source,
-      "combobox:beforecreate",
-      {
-        combobox: this,
-        label,
-      },
-      { cancelable: true },
-    );
-    if (before.defaultPrevented || !this.#alive()) return null;
+      const before = emit(
+        this.source,
+        "combobox:beforecreate",
+        {
+          combobox: this,
+          label,
+        },
+        { cancelable: true },
+      );
+      if (before.defaultPrevented || !this.#alive()) {
+        releaseInput();
+        return null;
+      }
 
-    /** @type {import("./helpers.js").ComboboxItem} */
-    let created = { value: label, label };
-    if (typeof this.options.create === "function") {
-      this.#creating = true;
-      // The fallback has no picker to paint a loading row in.
-      if (!fallback) this.#renderLoading();
+      if (typeof this.options.create !== "function") {
+        return finishCreated({ value: label, label });
+      }
+
+      /** @type {any} */
+      let result;
       try {
-        const result = await this.options.create(label, {
+        result = this.options.create(label, {
           signal: this.#abortController.signal,
           combobox: this,
           source: this.source,
           input,
           ...(fallback ? { fallback: true } : {}),
         });
-        if (!result) return null;
-        created = /** @type {import("./helpers.js").ComboboxItem} */ (toItem(result, this.#fields()));
-      } catch (/** @type {any} */ error) {
-        // A destroyed instance emits nothing: the operation is already void.
-        if (error?.name !== "AbortError" && this.#alive())
-          emit(this.source, "combobox:createerror", { combobox: this, label, error });
-        return null;
-      } finally {
+      } catch (error) {
+        return fail(error);
+      }
+      if (!isThenable(result)) {
+        return finishCreated(result);
+      }
+
+      lockInput();
+
+      // Only remote preparation paints a loading row. A synchronous callback
+      // result is already final and must not produce an invisible flicker.
+      this.#creating = true;
+      if (!fallback) this.#renderLoading();
+      const settle = () => {
         this.#creating = false;
         // A refusal, rejection or later selection veto must not leave the
         // loading row behind. Repaint without opening or refocusing anything.
         if (!fallback && this.#alive()) this.#applyFilter(this.#query);
-      }
+      };
+      return result.then(
+        (created) => {
+          settle();
+          return finishCreated(created);
+        },
+        (error) => {
+          settle();
+          return fail(error);
+        },
+      );
+    };
+    if (!isThenable(guard)) return afterGuard(guard);
+    lockInput();
+    return guard.then(afterGuard);
+  }
+
+  /** @param {string} label @param {any} error @returns {null} */
+  #creationError(label, error) {
+    // A destroyed instance emits nothing: the operation is already void.
+    if (error?.name !== "AbortError" && this.#alive())
+      emit(this.source, "combobox:createerror", { combobox: this, label, error });
+    return null;
+  }
+
+  /**
+   * Normalize the create callback result and commit it when preparation is done.
+   * @param {string} label
+   * @param {any} result
+   * @param {() => boolean} isCurrent
+   * @param {{ token?: boolean, finalize?: () => void, createdFinalize?: () => void }} options
+   * @returns {any}
+   */
+  #finishCreatedResult(
+    label,
+    result,
+    isCurrent,
+    { token = false, finalize = undefined, createdFinalize = undefined },
+  ) {
+    if (!result) return null;
+    /** @type {import("./helpers.js").ComboboxItem} */
+    let created;
+    try {
+      created = /** @type {import("./helpers.js").ComboboxItem} */ (toItem(result, this.#fields()));
+    } catch (error) {
+      return this.#creationError(label, error);
     }
-    // Revalidate after the awaits: a concurrent batch may have filled
-    // maxItems, and the instance may have been disposed meanwhile.
+
+    // Revalidate after remote preparation: a concurrent batch may have filled
+    // maxItems, and the instance may have been disposed meanwhile. In a fully
+    // local operation this is the same synchronous intent check.
     if (!this.#alive()) return null;
     if (!isCurrent()) return null;
     // The term may have appeared natively during the awaits (external
@@ -3187,7 +3268,7 @@ export class Combobox {
       if (isOptionDisabled(option)) return null;
       let commitEpoch = this.#commitEpoch;
       if (!option.selected) {
-        const selection = this.#commitItemSelection(option, appeared, { keepQuery: token });
+        const selection = this.#commitItemSelection(option, appeared, { keepQuery: token, finalize });
         if (!selection.committed) return null;
         commitEpoch = selection.commitEpoch;
       }
@@ -3198,21 +3279,25 @@ export class Combobox {
     // Validate without mutating. The shared selection commit materializes the
     // option only after `combobox:beforeselect` authorizes the operation, so a
     // vetoed creation has zero catalogue or value side effects by construction.
-    /** @type {import("./helpers.js").ComboboxItem} */
-    let candidate;
     try {
-      candidate = this.#validateOptionItem(created);
+      created = this.#validateOptionItem(created);
     } catch (error) {
       emit(this.source, "combobox:createerror", { combobox: this, label, error });
       return null;
     }
-    const selection = this.#commitItemSelection(null, candidate, { keepQuery: token });
+    const selection = this.#commitItemSelection(null, created, {
+      keepQuery: token,
+      finalize: () => {
+        finalize?.();
+        createdFinalize?.();
+      },
+    });
     if (!selection.committed) return null;
     // A native change handler may have disposed the instance. The native
     // commit stands, but no creation event belongs to a dead engine.
     if (!this.#alive() || !selection.option) return null;
     const item = /** @type {import("./helpers.js").ComboboxItem & { option: HTMLOptionElement }} */ ({
-      ...candidate,
+      ...created,
       option: selection.option,
       selected: true,
     });
@@ -3220,53 +3305,39 @@ export class Combobox {
   }
 
   /**
-   * Run an async guard. `false` is a voluntary refusal (no mutation, no
-   * error). A rejected promise is an application error: a generic
-   * `combobox:guarderror` event is emitted and the operation is blocked.
-   * @param {"add" | "remove" | "clear"} name
+   * Prepare the creation guard. `false` is a voluntary refusal (no mutation,
+   * no error). A rejection is an application error surfaced through
+   * `combobox:guarderror`; the operation is blocked either way. A synchronous
+   * verdict is returned directly so local creation never suspends.
+   * @param {"add"} name
    * @param {any} payload
-   * @param {HTMLInputElement | null} [input] The interaction input exposed on
-   *   the context. Native fallback without creation has no Add input and
-   *   therefore exposes `null`.
-   * @returns {Promise<{ ok: boolean, refused?: boolean, error?: any }>}
+   * @param {HTMLInputElement} input The interaction input exposed on the context.
+   * @returns {{ ok: boolean, refused?: boolean, error?: any } | Promise<{ ok: boolean, refused?: boolean, error?: any }>}
    */
-  async #runGuard(name, payload, input = this.input) {
-    const guards = this.options.guards;
-    const guard = guards[name];
+  #runGuard(name, payload, input) {
+    const guard = this.options.guards[name];
     if (typeof guard !== "function") return { ok: true };
+    const failure = (/** @type {any} */ error) => {
+      if (this.#alive()) emit(this.source, "combobox:guarderror", { combobox: this, guard: name, error });
+      return { ok: false, refused: false, error };
+    };
+    /** @type {any} */
+    let result;
     try {
-      const result = await guard(payload, {
+      result = guard(payload, {
         combobox: this,
         source: this.source,
         input,
         signal: this.#abortController.signal,
       });
-      return { ok: result !== false, refused: result === false };
     } catch (error) {
-      // A guard rejecting after dispose() must not emit on a dead instance;
-      // the programmatic caller still receives the error (see remove/clear).
-      if (this.#alive()) emit(this.source, "combobox:guarderror", { combobox: this, guard: name, error });
-      return { ok: false, refused: false, error };
+      return failure(error);
     }
-  }
-
-  /**
-   * Mutation guard with the programmatic error policy shared by `remove()` and
-   * `clear()`: a rejected guard is an application error rethrown to an alive
-   * caller (a dead instance turns the whole call into a no-op); a resolved
-   * `false` is a voluntary refusal that mutates nothing.
-   * @param {"add" | "remove" | "clear"} name
-   * @param {any} payload
-   * @param {HTMLInputElement | null} [input]
-   * @returns {Promise<boolean>}
-   */
-  async #runMutationGuard(name, payload, input = this.input) {
-    const guard = await this.#runGuard(name, payload, input);
-    if (guard.error) {
-      if (this.#alive()) throw guard.error;
-      return false;
-    }
-    return guard.ok;
+    if (!isThenable(result)) return { ok: result !== false, refused: result === false };
+    return result.then(
+      (verdict) => ({ ok: verdict !== false, refused: verdict === false }),
+      (error) => failure(error),
+    );
   }
 
   /**
@@ -3326,65 +3397,106 @@ export class Combobox {
   /**
    * Consume completed tokens sequentially. Never Promise.all a batch: each
    * token runs existing -> guard -> create -> select in order, re-evaluating
-   * maxItems between tokens. On refusal/error/maxItems the unprocessed
-   * remainder stays in the input; a trailing incomplete token stays too.
+   * maxItems between tokens. Fully local tokens commit in one synchronous
+   * loop; only an actual async preparation suspends the batch and locks the
+   * input. On refusal/error/maxItems the unprocessed remainder stays in the
+   * input; a trailing incomplete token stays too.
    * @param {string} value
    * @param {{ final?: boolean, resolved?: { entries: Array<{ text: string, sep: string }>, rest: string } }} [options]
-   * @returns {Promise<{ consumed: boolean, rest: string } | null>}
+   * @returns {{ consumed: boolean, rest: string } | Promise<{ consumed: boolean, rest: string } | null> | null}
    */
-  async #processTokens(value, { final = false, resolved = undefined } = {}) {
+  #processTokens(value, { final = false, resolved = undefined } = {}) {
     if (!this.#separatorsActive() || this.#tokenBatchActive) return null;
 
     const input = this.#inputEl();
     this.#tokenBatchActive = true;
-    const unlock = this.#lockInteractionInput(input);
+    const finish = (/** @type {{ consumed: boolean, rest: string } | null} */ result) => {
+      this.#tokenBatchActive = false;
+      return result;
+    };
+    /** @type {{ entries: Array<{ text: string, sep: string }>, rest: string }} */
+    let tokens;
     try {
-      const { entries, rest } = resolved ?? this.#resolveTokens(value, final);
-      if (!entries.length) return { consumed: false, rest };
+      tokens = resolved ?? this.#resolveTokens(value, final);
+    } catch (error) {
+      finish(null);
+      throw error;
+    }
+    const { entries, rest } = tokens;
+    if (!entries.length) return finish({ consumed: false, rest });
 
-      let consumedLength = 0;
-      // The batch may advance the commit authority through its own token
-      // commits only. Any other epoch means an application mutation observed
-      // a token notification and now owns the remainder.
-      let batchCommitEpoch = this.#commitEpoch;
-      // A custom tokenizer may transform or unquote tokens. Without source
-      // offsets, retaining the original batch on refusal is the only lossless
-      // fallback; slicing by transformed token lengths corrupts authored text.
-      for (let index = 0; index < entries.length; index++) {
-        if (this.#commitEpoch !== batchCommitEpoch) return null;
+    const remainder = (/** @type {number} */ consumedLength) =>
+      typeof this.options.tokenize === "function" ? value : value.slice(consumedLength);
+    const consume = (
+      /** @type {{ outcome: CreationOutcome | null } | null} */ applied,
+      /** @type {{ text: string, sep: string }} */ entry,
+      /** @type {number} */ index,
+      /** @type {number} */ consumedLength,
+      /** @type {number} */ batchCommitEpoch,
+      /** @type {() => boolean} */ isCurrent,
+    ) => {
+      if (!applied) {
+        // A refused token keeps its text only while the batch still owns the
+        // input. A newer public mutation invalidates the whole stale batch.
+        if (!isCurrent()) return { final: true, result: null };
+        return { final: true, result: { consumed: false, rest: remainder(consumedLength) } };
+      }
+      let nextCommitEpoch = batchCommitEpoch;
+      if (applied.outcome) {
+        // The token reports exactly the commit it produced. A newer commit
+        // after its notifications ends the batch instead of being absorbed
+        // as part of the original paste intent.
+        if (this.#commitEpoch !== applied.outcome.commitEpoch) return { final: true, result: null };
+        nextCommitEpoch = applied.outcome.commitEpoch;
+      } else if (this.#commitEpoch !== batchCommitEpoch) {
+        return { final: true, result: null };
+      }
+      return {
+        final: false,
+        index: index + 1,
+        consumedLength: consumedLength + entry.text.length + entry.sep.length,
+        batchCommitEpoch: nextCommitEpoch,
+      };
+    };
+    /** @type {(state: { index: number, consumedLength: number, batchCommitEpoch: number }) => any} */
+    const run = (state) => {
+      while (state.index < entries.length) {
+        if (this.#commitEpoch !== state.batchCommitEpoch) return finish(null);
+        const index = state.index;
         const entry = entries[index];
         if (entry.text.trim() && this.#isAtMaxItems()) {
-          return {
-            consumed: false,
-            rest: typeof this.options.tokenize === "function" ? value : value.slice(consumedLength),
-          };
+          return finish({ consumed: false, rest: remainder(state.consumedLength) });
         }
         const isCurrent = this.#creationIntent(input);
-        const applied = await this.#applyToken(entry.text);
-        if (!applied) {
-          // A refused token keeps its text only while the batch still owns the
-          // input. A newer public mutation invalidates the whole stale batch.
-          if (!isCurrent()) return null;
-          return {
-            consumed: false,
-            rest: typeof this.options.tokenize === "function" ? value : value.slice(consumedLength),
-          };
+        const applied = this.#applyToken(entry.text);
+        const after = /** @type {(resolution: { outcome: CreationOutcome | null } | null) => any} */ (
+          (resolution) => {
+            const next = /** @type {any} */ (
+              consume(resolution, entry, index, state.consumedLength, state.batchCommitEpoch, isCurrent)
+            );
+            return next.final ? finish(next.result) : run(next);
+          }
+        );
+        if (isThenable(applied)) {
+          return applied.then(after).catch((error) => {
+            finish(null);
+            throw error;
+          });
         }
-        if (applied.outcome) {
-          // The token reports exactly the commit it produced. A newer commit
-          // after its notifications ends the batch instead of being absorbed
-          // as part of the original paste intent.
-          if (this.#commitEpoch !== applied.outcome.commitEpoch) return null;
-          batchCommitEpoch = applied.outcome.commitEpoch;
-        } else if (this.#commitEpoch !== batchCommitEpoch) {
-          return null;
-        }
-        consumedLength += entry.text.length + entry.sep.length;
+        const next = /** @type {any} */ (
+          consume(applied, entry, index, state.consumedLength, state.batchCommitEpoch, isCurrent)
+        );
+        if (next.final) return finish(next.result);
+        state = next;
       }
-      return { consumed: true, rest };
-    } finally {
-      this.#tokenBatchActive = false;
-      unlock();
+      return finish({ consumed: true, rest });
+    };
+
+    try {
+      return run({ index: 0, consumedLength: 0, batchCommitEpoch: this.#commitEpoch });
+    } catch (error) {
+      finish(null);
+      throw error;
     }
   }
 
@@ -3394,14 +3506,18 @@ export class Combobox {
    * their dedicated `guarderror`/`createerror` events.
    * @param {string} value
    * @param {{ final?: boolean, resolved?: { entries: Array<{ text: string, sep: string }>, rest: string } }} [options]
-   * @returns {Promise<{ consumed: boolean, rest: string } | null>}
+   * @returns {{ consumed: boolean, rest: string } | Promise<{ consumed: boolean, rest: string } | null> | null}
    */
-  async #tryProcessTokens(value, options = {}) {
-    try {
-      return await this.#processTokens(value, options);
-    } catch (error) {
+  #tryProcessTokens(value, options = {}) {
+    const failure = (/** @type {any} */ error) => {
       if (this.#alive()) emit(this.source, "combobox:tokenerror", { combobox: this, error });
       return null;
+    };
+    try {
+      const result = this.#processTokens(value, options);
+      return isThenable(result) ? result.catch(failure) : result;
+    } catch (error) {
+      return failure(error);
     }
   }
 
@@ -3410,43 +3526,50 @@ export class Combobox {
    * is not consumed: the token text stays in the input. An already-selected
    * option is a no-op success and is consumed.
    * @param {string | null | undefined} text
-   * @returns {Promise<{ outcome: CreationOutcome | null } | null>}
+   * @returns {{ outcome: CreationOutcome | null } | Promise<{ outcome: CreationOutcome | null } | null> | null}
    */
-  async #applyToken(text) {
+  #applyToken(text) {
     const term = String(text ?? "").trim();
     if (!term) return { outcome: null };
-    const outcome = await this.#create(term, { input: this.#inputEl(), token: true });
-    return outcome ? { outcome } : null;
+    const outcome = this.#create(term, { input: this.#inputEl(), token: true });
+    const applied = (/** @type {CreationOutcome | null} */ resolution) =>
+      resolution ? { outcome: resolution } : null;
+    return isThenable(outcome) ? outcome.then(applied) : applied(outcome);
   }
 
-  async #handleTokenInput() {
-    // The input is readonly while a batch runs, so there is no queue of
-    // suspended text mutations. Programmatic writes still invalidate through
-    // the edit epoch.
+  #handleTokenInput() {
+    // Only an actual async batch locks the input. Programmatic writes still
+    // invalidate through the edit epoch.
     const value = this.#inputEl().value;
     const edit = this.#editEpoch;
     const closeEpoch = this.#closeEpoch;
-    const result = await this.#tryProcessTokens(value);
-    if (!this.#alive() || edit !== this.#editEpoch || this.#isLocked()) return;
-    // Successful token commits keep the original text while the batch runs.
-    // Any different value is therefore a newer public mutation and owns the input.
-    if (this.#inputEl().value !== value) return;
-    if (result) this.#inputEl().value = result.rest;
-    this.search(this.#inputEl().value, { show: closeEpoch === this.#closeEpoch, reason: "input" });
+    const result = this.#tryProcessTokens(value);
+    const complete = (/** @type {{ consumed: boolean, rest: string } | null} */ batch) => {
+      if (!this.#alive() || edit !== this.#editEpoch || this.#isLocked()) return;
+      // Successful token commits keep the original text while the batch runs.
+      // Any different value is therefore a newer public mutation and owns the input.
+      if (this.#inputEl().value !== value) return;
+      if (batch) this.#inputEl().value = batch.rest;
+      this.search(this.#inputEl().value, { show: closeEpoch === this.#closeEpoch, reason: "input" });
+    };
+    return isThenable(result) ? result.then(complete) : complete(result);
   }
 
   /** @param {{ entries: Array<{ text: string, sep: string }>, rest: string }} resolved */
-  async #commitEnterTokens(resolved) {
+  #commitEnterTokens(resolved) {
     const value = this.#inputEl().value;
     const edit = this.#editEpoch;
     const closeEpoch = this.#closeEpoch;
-    const result = await this.#tryProcessTokens(value, { final: true, resolved });
-    if (!this.#alive() || edit !== this.#editEpoch || this.#isLocked()) return;
-    if (this.#inputEl().value !== value) return;
-    if (result) {
-      this.#inputEl().value = result.rest;
-      this.search(result.rest, { show: closeEpoch === this.#closeEpoch, reason: "create" });
-    }
+    const result = this.#tryProcessTokens(value, { final: true, resolved });
+    const complete = (/** @type {{ consumed: boolean, rest: string } | null} */ batch) => {
+      if (!this.#alive() || edit !== this.#editEpoch || this.#isLocked()) return;
+      if (this.#inputEl().value !== value) return;
+      if (batch) {
+        this.#inputEl().value = batch.rest;
+        this.search(batch.rest, { show: closeEpoch === this.#closeEpoch, reason: "create" });
+      }
+    };
+    return isThenable(result) ? result.then(complete) : complete(result);
   }
 
   /**
@@ -3479,13 +3602,20 @@ export class Combobox {
   /**
    * @returns {number} The commit epoch produced by this native mutation.
    */
-  #commit() {
+  /**
+   * @param {() => void} [finalize] Operation-specific picker/query work. It
+   *   runs after the value projection and before the native notifications, so
+   *   nothing belonging to the mutation is still pending when listeners run.
+   * @returns {number} The commit epoch produced by this native mutation.
+   */
+  #commit(finalize = undefined) {
     this.source.removeAttribute("aria-invalid");
     this.#inputEl()?.removeAttribute("aria-invalid");
     // The generated UI is a projection of the native commit, not an independent
     // value copy. Bring it up to date before any value notification observers
     // run; interaction-specific opening/closing remains the caller's job.
     this.#projectValue();
+    finalize?.();
     return this.#dispatchNativeValueEvents();
   }
 
@@ -3573,34 +3703,40 @@ export class Combobox {
   }
 
   /**
+   * Remove a selection synchronously. Applications that need confirmation own
+   * that asynchronous workflow, then call this mutation once confirmed.
    * @param {string | HTMLOptionElement} valueOrOption
-   * @returns {Promise<boolean>}
+   * @returns {boolean}
    */
-  async remove(valueOrOption) {
-    if (!this.isSelect) return false;
+  remove(valueOrOption) {
+    if (!this.isSelect || this.#resetPending || !this.#alive()) return false;
     // An exact option is authoritative (the chip a user clicked); a bare value
     // resolves to the first selected occurrence in the current order.
     const option =
       valueOrOption instanceof HTMLOptionElement
         ? valueOrOption
         : this.#selectedOptionsInOrder().find((entry) => entry.value === String(valueOrOption));
-    if (!option || !this.#isRemovable(option)) return false;
+    if (!option) return false;
+    return this.#removeOption(option);
+  }
+
+  /**
+   * Shared removal commit. Interaction-specific repair (for example restoring
+   * the active row after toggleSelected) is finalized before the native value
+   * notifications, never after them.
+   * @param {HTMLOptionElement} option
+   * @param {{ finalize?: () => void }} [options]
+   * @returns {boolean}
+   */
+  #removeOption(option, { finalize = undefined } = {}) {
+    if (this.#resetPending || !this.#alive() || !this.#isRemovable(option)) return false;
     const item = optionToItem(option);
-    // The guard and the synchronous event both hand control to the
-    // application; only the authority captured now may commit afterwards.
-    const stillCurrent = this.#captureAuthority();
-    const allowed = await this.#runMutationGuard("remove", { item });
-    if (!allowed) return false;
-    // Revalidate after the await: the option may have moved, been deselected
-    // (a concurrent remove()) or disabled meanwhile. An effective form reset
-    // invalidates the intent even when the option is still selected.
-    if (!stillCurrent() || !this.#isRemovable(option)) return false;
     const before = emit(this.source, "combobox:beforeremove", { combobox: this, item }, { cancelable: true });
     // The gate is cancellation-only; it is not a supported mutation point.
-    if (before.defaultPrevented || !this.#alive()) return false;
+    if (before.defaultPrevented || !this.#alive() || !this.#isRemovable(option)) return false;
     option.selected = false;
     this.#forgetSelection(option);
-    this.#commit();
+    this.#commit(finalize);
     // A native change handler may dispose the instance. The native removal
     // already happened and the call reports success, but a dead engine emits
     // nothing.
@@ -3620,14 +3756,17 @@ export class Combobox {
     return option.selected && option.closest("select") === this.#selectSource() && !isOptionDisabled(option);
   }
 
-  async clear() {
+  /**
+   * Clear the current value synchronously. Applications that need confirmation
+   * own that asynchronous workflow, then call this mutation once confirmed.
+   * @returns {boolean}
+   */
+  clear() {
+    if (this.#resetPending || !this.#alive()) return false;
     if (!this.isSelect) {
       if (!this.source.value) return false;
-      const stillCurrent = this.#captureAuthority();
-      if (!(await this.#runMutationGuard("clear", {}))) return false;
-      if (!stillCurrent() || !this.source.value) return false;
       const before = emit(this.source, "combobox:beforeclear", { combobox: this }, { cancelable: true });
-      if (before.defaultPrevented || !this.#alive()) return false;
+      if (before.defaultPrevented || !this.#alive() || !this.source.value) return false;
       this.source.value = "";
       // The source is the interaction input: the central projection also
       // makes the emptied text the query before notifications.
@@ -3640,13 +3779,8 @@ export class Combobox {
     const clearable = () =>
       Array.from(this.#selectSource().selectedOptions).filter((option) => !isOptionDisabled(option));
     if (!clearable().length) return false;
-    const stillCurrent = this.#captureAuthority();
-    if (!(await this.#runMutationGuard("clear", {}))) return false;
-    if (!stillCurrent() || !clearable().length) return false;
     const before = emit(this.source, "combobox:beforeclear", { combobox: this }, { cancelable: true });
     if (before.defaultPrevented || !this.#alive()) return false;
-    // Re-read at commit time: the selection may have changed during the async
-    // guard, and only a real change fires value events.
     const selected = clearable();
     if (!selected.length) return false;
     for (const option of selected) option.selected = false;
@@ -3757,7 +3891,7 @@ export class Combobox {
     if (this.isSelect) {
       this.#copyAccessibleName(this.#inputEl());
       mirrorDisabled(this.#inputEl(), this.source.matches(":disabled"));
-      this.#inputEl().readOnly = this.source.hasAttribute("readonly") || this.#interactionLockCount > 0;
+      this.#inputEl().readOnly = this.source.hasAttribute("readonly") || this.#creationInputLocked;
       const remembered = new Set(this.#selectionOrder);
       for (const option of this.#selectSource().selectedOptions) {
         if (!remembered.has(option)) {
@@ -3812,6 +3946,9 @@ export class Combobox {
       this.options.coordinateSpace === "document" ? "document" : "viewport",
       this.#inputEl(),
     );
+    // `toggle` events are task-queued, while callers may commit a value in the
+    // same task. The aria state follows the authoritative open/close call.
+    this.#inputEl().setAttribute("aria-expanded", "true");
     openCombobox = this;
     return true;
   }
@@ -3826,6 +3963,7 @@ export class Combobox {
     if (before.defaultPrevented) return false;
     this.#closeEpoch++;
     this.#picker?.close();
+    this.#inputEl().setAttribute("aria-expanded", "false");
     if (openCombobox === this) openCombobox = null;
     return true;
   }

@@ -210,62 +210,6 @@ test.describe("Pending operations and attribute restoration", () => {
     await setup(page, IDENTITY_HTML);
   });
 
-  test("a guard resolving after dispose mutates nothing", async ({ page }) => {
-    test.skip(!(await modernSupported(page)), MODERN);
-    const state = await page.evaluate(async () => {
-      const form = document.createElement("form");
-      form.innerHTML = `<select name="choice" multiple><option value="a" selected>A</option></select>`;
-      document.body.append(form);
-      const select = form.querySelector("select");
-      let release;
-      const combo = Combobox.getOrCreateInstance(select, {
-        guards: { remove: () => new Promise((resolve) => (release = resolve)) },
-      });
-      const pending = combo.remove("a");
-      combo.dispose();
-      release(true);
-      const result = {
-        settled: await pending,
-        selected: Array.from(select.selectedOptions, (o) => o.value),
-      };
-      form.remove();
-      return result;
-    });
-
-    expect(state.settled).toBe(false);
-    expect(state.selected).toEqual(["a"]);
-  });
-
-  test("a guard rejecting after dispose emits no guarderror", async ({ page }) => {
-    test.skip(!(await modernSupported(page)), MODERN);
-    const state = await page.evaluate(async () => {
-      const form = document.createElement("form");
-      form.innerHTML = `<select name="choice" multiple><option value="a" selected>A</option></select>`;
-      document.body.append(form);
-      const select = form.querySelector("select");
-      const errors = [];
-      select.addEventListener("combobox:guarderror", () => errors.push("guarderror"));
-      let reject;
-      const combo = new Combobox(select, {
-        guards: {
-          remove: () =>
-            new Promise((_, rejectGuard) => {
-              reject = rejectGuard;
-            }),
-        },
-      });
-      const pending = combo.remove("a");
-      combo.dispose();
-      reject(new Error("late boom"));
-      const settled = await pending;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      form.remove();
-      return { settled, errors, selected: Array.from(select.selectedOptions, (o) => o.value) };
-    });
-
-    expect(state).toEqual({ settled: false, errors: [], selected: ["a"] });
-  });
-
   test("a create rejecting after dispose emits no createerror", async ({ page }) => {
     test.skip(!(await modernSupported(page)), MODERN);
     const state = await page.evaluate(async () => {
@@ -556,7 +500,7 @@ test.describe("Dispose from a cancellable value event", () => {
         source.addEventListener("change", () => changes++);
         const combo = new Combobox(source);
         source.addEventListener(`combobox:${event}`, () => combo.dispose());
-        const result = event === "beforeremove" ? await combo.remove("a") : await combo.clear();
+        const result = event === "beforeremove" ? combo.remove("a") : combo.clear();
         return {
           result,
           selected: [...source.selectedOptions].map((option) => option.value),
@@ -587,6 +531,48 @@ test.describe("Dispose from a cancellable value event", () => {
       };
     });
     expect(state).toEqual({ result: false, order: ["a", "b"], events: 0 });
+  });
+});
+
+test.describe("Dispose during creation preparation", () => {
+  test.beforeEach(async ({ page }) => {
+    await setup(page, "/test/fixtures/identity.html");
+  });
+
+  test("a creation callback that disposes before returning a Promise never relocks the restored input", async ({
+    page,
+  }) => {
+    test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
+    const state = await page.evaluate(async () => {
+      const source = document.createElement("select");
+      source.multiple = true;
+      document.body.append(source);
+      let release;
+      let combo;
+      combo = new Combobox(source, {
+        create: (label) => {
+          combo.dispose();
+          return new Promise((resolve) => {
+            release = () => resolve({ value: label, label });
+          });
+        },
+      });
+      const input = combo.input;
+      input.focus();
+      input.value = "Disposed";
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      const readOnlyAfterStart = input.readOnly;
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const result = {
+        readOnlyAfterStart,
+        readOnlyAfterSettle: input.readOnly,
+        disposed: Combobox.getInstance(source) === null,
+      };
+      source.remove();
+      return result;
+    });
+    expect(state).toEqual({ readOnlyAfterStart: false, readOnlyAfterSettle: false, disposed: true });
   });
 });
 

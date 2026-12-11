@@ -89,61 +89,6 @@ test.describe("Guard decisions", () => {
     expect(afterCreate.selected).toContain("Kiwi");
   });
 
-  test("guards.remove: refusal keeps the chip selected", async ({ page }) => {
-    test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
-    await page.evaluate(() => {
-      Combobox.getOrCreateInstance(document.getElementById("tags"), {
-        guards: { remove: () => false },
-      });
-    });
-
-    await page.locator('.cb-chip[data-value="1"] .cb-chip-remove').click();
-    await page.waitForTimeout(40);
-
-    expect(await page.locator('#tags option[value="1"]').evaluate((option) => option.selected)).toBe(true);
-    await expect(page.locator('.cb-chip[data-value="1"]')).toHaveCount(1);
-  });
-
-  test("guards.remove rejection emits guarderror and leaves state unchanged", async ({ page }) => {
-    test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
-    await page.evaluate(() => {
-      const select = document.getElementById("tags");
-      window.__guardErrors = [];
-      select.addEventListener("combobox:guarderror", (event) => {
-        window.__guardErrors.push({ guard: event.detail.guard, message: event.detail.error.message });
-      });
-      Combobox.getOrCreateInstance(select, {
-        guards: {
-          remove: () => Promise.reject(new Error("app boom")),
-        },
-      });
-    });
-
-    await page.locator('.cb-chip[data-value="1"] .cb-chip-remove').click();
-    await page.waitForTimeout(40);
-
-    const state = await page.evaluate(() => ({
-      selected: document.getElementById("tags").querySelector('option[value="1"]').selected,
-      errors: window.__guardErrors,
-    }));
-    expect(state.selected).toBe(true);
-    expect(state.errors).toEqual([{ guard: "remove", message: "app boom" }]);
-  });
-
-  test("guards.clear: cancelled confirmation resolves false and clears nothing", async ({ page }) => {
-    test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
-    const canceled = await page.evaluate(async () => {
-      const select = document.getElementById("tags");
-      const combo = Combobox.getOrCreateInstance(select, {
-        guards: { clear: () => Promise.resolve(false) },
-      });
-      const result = await combo.clear();
-      return { result, selected: Array.from(select.selectedOptions, (o) => o.value) };
-    });
-    expect(canceled.result).toBe(false);
-    expect(canceled.selected).toEqual(["1"]);
-  });
-
   test("guards.add rejection surfaces guarderror with zero unhandled rejections", async ({ page }) => {
     test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
     const state = await page.evaluate(async () => {
@@ -178,84 +123,57 @@ test.describe("Guard decisions", () => {
     expect(state.selected).toEqual(["1"]);
     expect(state.hasPlum).toBe(false);
   });
+});
 
-  test("guards.clear rejection surfaces guarderror and keeps the selection", async ({ page }) => {
+test.describe("Application-owned confirmation", () => {
+  test.beforeEach(async ({ page }) => {
+    await setup(page, "/test/fixtures/features.html");
+  });
+
+  test("an application confirmation can veto then commit a removal synchronously", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
+    await page.evaluate(() => {
+      const select = document.getElementById("tags");
+      const combo = Combobox.getOrCreateInstance(select);
+      let approved = false;
+      window.__removeAttempts = 0;
+      select.addEventListener("combobox:beforeremove", (event) => {
+        window.__removeAttempts++;
+        if (approved) return;
+        event.preventDefault();
+        const option = event.detail.item.option;
+        setTimeout(() => {
+          approved = true;
+          combo.remove(option);
+        }, 0);
+      });
+    });
+
+    await page.locator('.cb-chip[data-value="1"] .cb-chip-remove').click();
+    await expect(page.locator('.cb-chip[data-value="1"]')).toHaveCount(0);
+    expect(await page.locator('#tags option[value="1"]').evaluate((option) => option.selected)).toBe(false);
+    expect(await page.evaluate(() => window.__removeAttempts)).toBe(2);
+  });
+
+  test("an application confirmation can veto then commit a clear synchronously", async ({ page }) => {
     test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
     const state = await page.evaluate(async () => {
       const select = document.getElementById("tags");
-      const guardErrors = [];
-      const unhandled = [];
-      window.addEventListener("unhandledrejection", (event) =>
-        unhandled.push(event.reason?.message ?? String(event.reason)),
-      );
-      select.addEventListener("combobox:guarderror", (event) =>
-        guardErrors.push({ guard: event.detail.guard, message: event.detail.error.message }),
-      );
-      const combo = Combobox.getOrCreateInstance(select, {
-        guards: { clear: async () => Promise.reject(new Error("app boom")) },
+      const combo = Combobox.getOrCreateInstance(select);
+      let approved = false;
+      select.addEventListener("combobox:beforeclear", (event) => {
+        if (approved) return;
+        event.preventDefault();
+        setTimeout(() => {
+          approved = true;
+          combo.clear();
+        }, 0);
       });
-      let result;
-      try {
-        result = await combo.clear();
-      } catch (error) {
-        result = `rejected: ${error.message}`;
-      }
-      return {
-        result,
-        guardErrors,
-        unhandled,
-        selected: Array.from(select.selectedOptions, (o) => o.value),
-      };
+      const first = combo.clear();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return { first, selected: Array.from(select.selectedOptions, (option) => option.value) };
     });
-    // A rejected guard is an application error: it propagates to the
-    // programmatic caller (unlike a voluntary `false` refusal) while the
-    // generic guarderror event still fires and the selection is kept.
-    expect(state.result).toBe("rejected: app boom");
-    expect(state.guardErrors).toEqual([{ guard: "clear", message: "app boom" }]);
-    expect(state.unhandled).toEqual([]);
-    expect(state.selected).toEqual(["1"]);
-  });
-});
-
-test.describe("Programmatic guard errors", () => {
-  const IDENTITY_HTML = "/test/fixtures/identity.html";
-  const MODERN = "Modern Popover + floating placement support is required";
-
-  test.beforeEach(async ({ page }) => {
-    await setup(page, IDENTITY_HTML);
-  });
-
-  test("a rejected guard rejects the programmatic caller", async ({ page }) => {
-    test.skip(!(await modernSupported(page)), MODERN);
-    const state = await page.evaluate(async () => {
-      const form = document.createElement("form");
-      form.innerHTML = `<select name="choice" multiple><option value="a" selected>A</option></select>`;
-      document.body.append(form);
-      const select = form.querySelector("select");
-      const combo = Combobox.getOrCreateInstance(select, {
-        guards: {
-          remove: async () => {
-            throw new Error("broken guard");
-          },
-        },
-      });
-      let emitted = 0;
-      select.addEventListener("combobox:guarderror", () => emitted++);
-      let resolved;
-      try {
-        resolved = await combo.remove("a");
-      } catch (error) {
-        resolved = `rejected: ${error.message}`;
-      }
-      const result = { resolved, emitted, selected: Array.from(select.selectedOptions, (o) => o.value) };
-      combo.dispose();
-      form.remove();
-      return result;
-    });
-
-    expect(state.resolved).toBe("rejected: broken guard");
-    expect(state.emitted).toBe(1);
-    expect(state.selected).toEqual(["a"]);
+    expect(state).toEqual({ first: false, selected: [] });
   });
 });
 

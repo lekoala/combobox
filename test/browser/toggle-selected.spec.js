@@ -34,7 +34,7 @@ test("without toggle-selected selected rows stay hidden", async ({ page }) => {
   expect(rows).toContain("Banana");
 });
 
-test("Enter on a selected row deselects through the guarded remove path", async ({ page }) => {
+test("Enter on a selected row deselects through the synchronous remove path", async ({ page }) => {
   await page.evaluate(() => {
     const select = document.getElementById("tags");
     window.__events = [];
@@ -103,12 +103,11 @@ test("click on a selected row deselects and keeps native events exactly once", a
   expect(native.changes).toBe(1);
 });
 
-test("guards.remove refusal blocks the toggle", async ({ page }) => {
+test("beforeremove cancellation blocks the toggle", async ({ page }) => {
   await page.evaluate(() => {
-    Combobox.getOrCreateInstance(document.getElementById("tags"), {
-      toggleSelected: true,
-      guards: { remove: () => false },
-    });
+    const select = document.getElementById("tags");
+    select.addEventListener("combobox:beforeremove", (event) => event.preventDefault());
+    Combobox.getOrCreateInstance(select, { toggleSelected: true });
   });
   const input = page.locator(filter("tags"));
   await input.click();
@@ -137,12 +136,26 @@ test("toggle-selected keeps the active row at the same position", async ({ page 
 
   // Dispatch without refocusing: a focus event would re-run search and reset
   // the active row before Enter is processed.
-  await page.evaluate(() => {
-    const combo = Combobox.getInstance(document.getElementById("tags"));
+  const duringNative = await page.evaluate(() => {
+    const select = document.getElementById("tags");
+    const combo = Combobox.getInstance(select);
+    const during = [];
+    for (const type of ["input", "change"]) {
+      select.addEventListener(type, () => {
+        const activeId = combo.input.getAttribute("aria-activedescendant");
+        const activeRow = activeId ? document.getElementById(activeId) : null;
+        during.push({ type, activeIndex: combo.activeIndex, rowIndex: activeRow?.dataset.index });
+      });
+    }
     combo.input.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
     );
+    return during;
   });
+  expect(duringNative).toEqual([
+    { type: "input", activeIndex: 1, rowIndex: "1" },
+    { type: "change", activeIndex: 1, rowIndex: "1" },
+  ]);
   await page.waitForFunction(() => {
     const combo = Combobox.getInstance(document.getElementById("tags"));
     const banana = document.getElementById("tags").querySelector('option[value="2"]');

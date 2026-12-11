@@ -663,54 +663,36 @@ test.describe("Fallback Add control state", () => {
     expect(state).toEqual({ calls: 1, values: ["new"] });
   });
 
-  test("remove and clear guards receive the fallback Add input", async ({ page }) => {
+  test("the add guard receives the fallback Add input", async ({ page }) => {
     const state = await page.evaluate(async () => {
       const source = document.createElement("select");
       source.multiple = true;
-      source.add(new Option("A", "a", true, true));
-      source.add(new Option("B", "b", true, true));
       document.body.append(source);
       const inputs = [];
       const combo = new Combobox(source, {
         mode: "fallback",
         create: true,
         guards: {
-          remove: (_payload, context) => inputs.push(context.input),
-          clear: (_payload, context) => inputs.push(context.input),
+          add: (_payload, context) => inputs.push(context.input),
         },
       });
-      await combo.remove("a");
-      await combo.clear();
       const input = combo.fallbackControl.querySelector("input");
-      return inputs.map((candidate) => candidate === input);
+      input.value = "new";
+      combo.fallbackControl.querySelector("button").click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const result = {
+        inputs: inputs.map((candidate) => candidate === input),
+        values: [...source.selectedOptions].map((option) => option.value),
+      };
+      combo.dispose();
+      source.remove();
+      return result;
     });
-    expect(state).toEqual([true, true]);
-  });
-
-  test("guards receive null when native fallback has no interaction input", async ({ page }) => {
-    const state = await page.evaluate(async () => {
-      const source = document.createElement("select");
-      source.multiple = true;
-      source.add(new Option("A", "a", true, true));
-      source.add(new Option("B", "b", true, true));
-      document.body.append(source);
-      const inputs = [];
-      const combo = new Combobox(source, {
-        mode: "fallback",
-        guards: {
-          remove: (_payload, context) => inputs.push(context.input),
-          clear: (_payload, context) => inputs.push(context.input),
-        },
-      });
-      await combo.remove("a");
-      await combo.clear();
-      return inputs;
-    });
-    expect(state).toEqual([null, null]);
+    expect(state).toEqual({ inputs: [true], values: ["new"] });
   });
 });
 
-test("a reentrant native commit during fallback creation keeps the Add text and focus", async ({ page }) => {
+test("fallback creation cleanup is final before a reentrant native commit", async ({ page }) => {
   await setup(page, "/test/fixtures/features.html");
   const state = await page.evaluate(async () => {
     const select = document.getElementById("tags");
@@ -739,10 +721,10 @@ test("a reentrant native commit during fallback creation keeps the Add text and 
       values: [...select.selectedOptions].map((option) => option.value),
     };
   });
-  // A's cleanup compares against its own commit epoch, not B's: the newer
-  // authority owns the selection, so A must not clear the typed text, steal
-  // focus back, or focus the Add input.
-  expect(state.input).toBe("New");
+  // A's cleanup is part of A's commit and therefore already ran before the
+  // native notification. B still owns what happens after that notification:
+  // focus moved by the listener is never stolen back by A.
+  expect(state.input).toBe("");
   expect(state.focusStolen).toBe(false);
   expect(state.focusOther).toBe(true);
   expect(state.values).toContain("New");

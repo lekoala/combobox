@@ -111,7 +111,8 @@ The wrapper owns only lifecycle (upgrade/dispose); the native source never chang
 | `debounceTime` | Keep | `debounce` |
 | `notFoundMessage` | Keep, grouped | `messages.noResults` (+ `render.noResults` override) |
 | callbacks | Prefer events/hooks | lifecycle CustomEvents + render/load/create hooks |
-| `confirmAdd`, `confirmClear` | Implemented as `guards` | explicit async guard contract: `false` refuses, rejected promises are app errors (`combobox:guarderror`) |
+| `confirmAdd` | Implemented as `guards.add` | explicit async creation-guard contract: `false` refuses, rejected promises are app errors (`combobox:guarderror`) |
+| `confirmClear` | Application-owned | cancel the first synchronous `combobox:beforeclear`, confirm asynchronously, revalidate that the shown selection is unchanged (ask again otherwise), then retry `clear()` |
 | programmatic `addItem/setItem/removeItem/removeAll` | Keep | `select/remove/clear/addOption` |
 | paste multiple tags | Keep | tokenizer/paste (implemented) |
 | reset/native change | Keep and strengthen | native source authoritative |
@@ -152,7 +153,7 @@ illustrations, the coverage matrix in `TESTING.md` is the proof.
 | optgroup / disabled option / disabled select | covered | `sync()`, disabled propagation |
 | native validation + reset | covered | `checkValidity()`/`invalid`/reset restore default selections incl. duplicate `value` |
 | allow clear / clear API | covered | `clear()`; the clear affordance stays application-authored |
-| allow new (`allowNew`) | redesigned | `create` + `createFilter` + async `create` + guards |
+| allow new (`allowNew`) | redesigned | `create` + `createFilter` + sync/async `create` + `guards.add` |
 | regex (`canAdd`) | redesigned | `createFilter()` |
 | separator / paste of several values | covered | `separators` + `tokenize` seam, sequential consumption |
 | add on blur | covered | `createOnBlur` (real leave only; IME-safe) |

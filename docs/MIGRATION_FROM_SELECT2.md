@@ -44,15 +44,15 @@ import { defineCombobox } from "@lekoala/combobox";
 
 defineCombobox();
 
-document.querySelector("#clear-country").addEventListener("click", async () => {
+document.querySelector("#clear-country").addEventListener("click", () => {
   const combo = document.querySelector("combo-box.country").combobox;
-  if (combo) await combo.clear();
+  if (combo) combo.clear();
 });
 ```
 
 The wrapper upgrades its **direct-child** native source when connected. You can instead use `new Combobox(select, options)` or `Combobox.init("select.js-country", options)` (which returns an array of instances) without a wrapper; do not mix the two approaches on the same field. For classic/standalone scripts, see [installation](../README.md#four-ways-to-use-it).
 
-Unlike Select2's `allowClear`, Combobox does **not** insert a clear button. The application owns the button, layout, and accessible label. `await combo.clear()` deselects the current option(s); on a single select that leaves `selectedIndex = -1`, not a return to the first real option. Keep an empty `<option value="">` as the **first option** so the cleared state is explicit: by default that empty option is a placeholder (never a chip, never a submitted value), and `allowEmptyOption` promotes it to a real selectable value.
+Unlike Select2's `allowClear`, Combobox does **not** insert a clear button. The application owns the button, layout, and accessible label. `combo.clear()` deselects the current option(s); on a single select that leaves `selectedIndex = -1`, not a return to the first real option. Keep an empty `<option value="">` as the **first option** so the cleared state is explicit: by default that empty option is a placeholder (never a chip, never a submitted value), and `allowEmptyOption` promotes it to a real selectable value.
 
 ## 2. Settings mapping
 
@@ -61,7 +61,7 @@ Unlike Select2's `allowClear`, Combobox does **not** insert a clear button. The 
 | `$(select).select2(options)`          | `<combo-box>` or `new Combobox(select, options)` | No jQuery dependency                                  |
 | `data-*` config on `<select>`         | Attributes on `<combo-box>`                      | No generic `data-*`-to-config mapping                 |
 | `placeholder`                         | Empty first `<option>` + `placeholder`            | Select2's placeholder text lives on the empty option; `placeholder` sets the filter input |
-| `allowClear`                          | `await combo.clear()`                            | Author the button yourself                            |
+| `allowClear`                          | `combo.clear()`                                  | Author the button yourself                            |
 | `multiple`                            | Native `<select multiple>`                       | Native control defines selection mode                 |
 | `tags: true`                          | `create: true` / `create`                        | Created tags become native `<option>`s                |
 | `tokenSeparators`                     | `separators` / `separators=",|;"`                | Pipe-delimited attribute syntax                       |
@@ -158,7 +158,7 @@ combo.select({ value: String(patient.id), label: patient.name });
 
 This creates a real native option if necessary, selects it, and dispatches native `input` then `change`. Server-rendering a selected `<option selected>` is simpler still. Do not dispatch a synthetic Select2 event.
 
-`combo.select("existing-id")` selects an existing option **only**; it does not create a missing one. `getSelectedValues()` always returns an array of strings, even for a single select. `await combo.clear()` and `await combo.remove(value)` are asynchronous, because mutation guards may be asynchronous.
+`combo.select("existing-id")` selects an existing option **only**; it does not create a missing one. `getSelectedValues()` always returns an array of strings, even for a single select. `combo.clear()` and `combo.remove(value)` are synchronous boolean mutations.
 
 If application code directly changes `select.value`, `option.selected`, or the option children, call `combo.sync()` afterward. There is no MutationObserver mode: synchronization is explicit, including for live JavaScript property assignments such as `option.selected = true`.
 
@@ -226,7 +226,7 @@ select.addEventListener("combobox:beforeselect", (event) => {
 - [ ] Keep an empty first option for nullable single selects, particularly when offering Clear.
 - [ ] Adapt AJAX query parameters, result mapping, pagination, and preselected remote values.
 - [ ] Replace `.val(...).trigger("change")` with Combobox methods or native DOM mutation plus `sync()`.
-- [ ] Convert jQuery namespaced listeners into DOM events; account for async `clear()` / `remove()`.
+- [ ] Convert jQuery namespaced listeners into DOM events; `clear()` / `remove()` are synchronous booleans.
 - [ ] Test `FormData`, native validation/reset, keyboard behavior, accessibility, dynamic fragments, and fallback.
 
 **Upstream references:** [Select2 configuration](https://select2.org/configuration/), [AJAX](https://select2.org/data-sources/ajax/), [programmatic values](https://select2.org/programmatic-control/add-select-clear-items/), and [events](https://select2.org/programmatic-control/events/).

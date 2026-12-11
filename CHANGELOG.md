@@ -8,13 +8,16 @@ The changelog highlights user-facing changes rather than listing every build, de
 
 ### Changed
 
-- The public mutation contract is now explicit and smaller: `before*` events are cancellation-only decision points (except the documented cancelled-`beforefilter` filtering handoff), asynchronous guards/creation prepare data or authorization rather than keeping a suspended local mutation, and the local native commit is synchronous once preparation settles.
-- Creation is single-flight. A repeated Enter/Tab/blur/Add intent while creation is pending is ignored instead of queued, and the interaction input is temporarily `readonly` while creation or a token batch is in flight.
+- The public mutation contract is now explicit and smaller: `before*` events are cancellation-only decision points (except the documented cancelled-`beforefilter` filtering handoff), asynchronous creation preparation prepares data or authorization rather than keeping a suspended local mutation, and the local native commit is synchronous once preparation settles.
+- Creation is single-flight. A repeated Enter/Tab/blur/Add intent while creation is pending is ignored instead of queued. Fully local creation and separator tokenization commit synchronously; the interaction input is temporarily `readonly` only while an actual asynchronous guard/create preparation is in flight.
+- Picker visibility, query cleanup, active-row restoration and creation-input cleanup belonging to a mutation are final before its native `input`/`change` notifications.
 - `addOption()` is now a synchronous public catalogue mutation that projects immediately; direct DOM catalogue or selection mutations still require `sync()`/`refresh()`.
 
 ### Removed
 
 - **Breaking:** `observeSource` was removed. Call `sync()` after direct catalogue/programmatic selection mutations and `refresh()` after source naming or state changes.
+- **Breaking:** `guards.remove` and `guards.clear` were removed. Applications own confirmation workflows, then call the synchronous mutation.
+- **Breaking:** `remove()` and `clear()` now return `boolean` synchronously instead of `Promise<boolean>`.
 
 ### Added
 
@@ -30,13 +33,16 @@ The changelog highlights user-facing changes rather than listing every build, de
 - A nested application `change` listener is no longer suppressed together with the engine-generated change event.
 - A public mutation started from a token notification now ends that token batch's authority instead of letting the stale batch create or select the remaining tokens.
 - Created options are materialized only after `combobox:beforeselect` authorizes the selection, so vetoing creation exposes no transient catalogue entry even inside the gate.
+- An already-selected separator token no longer consumes the trailing incomplete draft, and an error while resuming an asynchronous token no longer blocks later batches.
+- Asynchronous creation releases its `readonly` input lock before validation, commit and native notifications, and a creation callback that disposes the instance can no longer relock the restored input.
+- Blur-driven creation now closes the picker and updates `aria-expanded` before native notifications, and toggle removal respects a pending form reset.
 - The `en` locale reuses the immutable engine catalog, restoring `Loading…` and the canonical curly quotes after any other locale import.
 - The syntax gate now parses `src/locales/` too, and the package gate rejects wildcard `exports`/`sideEffects` targets that match no shipped file.
 
 ### Documentation
 
 - The main demo shows application-authored picker actions above and below the suggestions, including a Clear all teams button, and a CSS layout with selection badges below the search field.
-- Documented the three separate states (`source.value`, `input.value`, `query`), the independent `loading`/`creating` flags, and the merged `busy` view.
+- Documented the three separate states (`source.value`, `input.value`, `query`), the independent `loading`/`creating` flags, the merged `busy` view, application-owned remove/clear confirmations, and the internal asynchronous-state inventory.
 
 ### Internal
 

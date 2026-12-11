@@ -452,6 +452,52 @@ test.describe("Separator and custom tokenizer input", () => {
     });
     expect(state).toEqual({ errors: ["bad tokenizer"], selected: ["second"], values: ["second"] });
   });
+
+  test("an error while resuming an async token ends the batch", async ({ page }) => {
+    await setup(page, "/test/fixtures/features.html");
+    const state = await page.evaluate(async () => {
+      const select = document.createElement("select");
+      select.multiple = true;
+      document.body.append(select);
+      const errors = [];
+      let releaseFirst;
+      let started;
+      const ready = new Promise((resolve) => {
+        started = resolve;
+      });
+      select.addEventListener("combobox:tokenerror", (event) => errors.push(event.detail.error.message));
+      const combo = new Combobox(select, {
+        create: (label) => {
+          if (label === "first") {
+            return new Promise((resolve) => {
+              releaseFirst = () => resolve({ value: label, label });
+              started();
+            });
+          }
+          return { value: label, label };
+        },
+        createFilter: (label) => {
+          if (label === "bad") throw new Error("bad filter");
+          return true;
+        },
+        separators: [";"],
+      });
+      combo.input.value = "first;bad;";
+      combo.input.dispatchEvent(new Event("input", { bubbles: true }));
+      await ready;
+      releaseFirst();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      combo.input.value = "next;";
+      combo.input.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return {
+        errors,
+        selected: Array.from(select.selectedOptions, (option) => option.value),
+      };
+    });
+    expect(state).toEqual({ errors: ["bad filter"], selected: ["first", "next"] });
+  });
 });
 
 test.describe("Single-flight and vetoed tokens", () => {
@@ -709,5 +755,49 @@ test.describe("Disabled token matches", () => {
       };
     });
     expect(state).toEqual({ text: "Blocked;", selected: [false, true, false], count: 3 });
+  });
+});
+
+test.describe("Synchronous local tokenization", () => {
+  test("local separator tokens commit before the input event returns", async ({ page }) => {
+    await setup(page, "/test/fixtures/elements.html");
+    test.skip(!(await modernSupported(page)), "Modern Popover support is required");
+    const state = await page.evaluate(() => {
+      const select = document.createElement("select");
+      select.multiple = true;
+      document.body.append(select);
+      const combo = new Combobox(select, { create: true, separators: [","] });
+      combo.input.value = "A,B,rest";
+      combo.input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      const immediate = {
+        selected: Array.from(select.selectedOptions, (option) => option.value),
+        text: combo.input.value,
+        readOnly: combo.input.readOnly,
+      };
+      select.remove();
+      return immediate;
+    });
+    expect(state).toEqual({ selected: ["A", "B"], text: "rest", readOnly: false });
+  });
+
+  test("an already-selected token does not consume the trailing draft", async ({ page }) => {
+    await setup(page, "/test/fixtures/elements.html");
+    test.skip(!(await modernSupported(page)), "Modern Popover support is required");
+    const state = await page.evaluate(() => {
+      const select = document.createElement("select");
+      select.multiple = true;
+      select.innerHTML = `<option value="A" selected>A</option>`;
+      document.body.append(select);
+      const combo = new Combobox(select, { create: true, separators: [","] });
+      combo.input.value = "A,B,rest";
+      combo.input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      const immediate = {
+        selected: Array.from(select.selectedOptions, (option) => option.value),
+        text: combo.input.value,
+      };
+      select.remove();
+      return immediate;
+    });
+    expect(state).toEqual({ selected: ["A", "B"], text: "rest" });
   });
 });

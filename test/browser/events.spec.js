@@ -50,7 +50,7 @@ test.describe("Native value events", () => {
       select.addEventListener("input", () => events.push("input"));
       select.addEventListener("change", () => events.push("change"));
       const combo = Combobox.getOrCreateInstance(select);
-      const result = await combo.remove("2");
+      const result = combo.remove("2");
       return {
         result,
         events,
@@ -81,7 +81,7 @@ test.describe("Native value events", () => {
         select.querySelector('option[value="x"]').selected = true;
         select.dispatchEvent(new Event("change", { bubbles: true }));
       });
-      await combo.remove("a");
+      combo.remove("a");
       await new Promise((resolve) => setTimeout(resolve, 0));
       const result = {
         chips: [...document.querySelectorAll(".cb-chip")].map((chip) => chip.getAttribute("data-value")),
@@ -103,7 +103,7 @@ test.describe("Native value events", () => {
       select.addEventListener("input", () => events.push("input"));
       select.addEventListener("change", () => events.push("change"));
       const combo = Combobox.getOrCreateInstance(select);
-      const result = await combo.clear();
+      const result = combo.clear();
       return { result, events };
     });
     expect(state.result).toBe(false);
@@ -136,11 +136,11 @@ test.describe("Native value events", () => {
       const selectEvents = selectRecord();
 
       const removeRecord = record();
-      await combo.remove(option);
+      combo.remove(option);
       const removeEvents = removeRecord();
 
       const clearRecord = record();
-      await combo.clear();
+      combo.clear();
       const clearEvents = clearRecord();
 
       return { selectEvents, removeEvents, clearEvents };
@@ -236,7 +236,7 @@ test.describe("Cancellable value events", () => {
       select.addEventListener("input", () => events.push("input"));
       select.addEventListener("change", () => events.push("change"));
       const combo = Combobox.getOrCreateInstance(select);
-      const result = await combo.remove("1");
+      const result = combo.remove("1");
       return {
         result,
         events,
@@ -262,7 +262,7 @@ test.describe("Cancellable value events", () => {
       select.addEventListener("input", () => events.push("input"));
       select.addEventListener("change", () => events.push("change"));
       const combo = Combobox.getOrCreateInstance(select);
-      const result = await combo.clear();
+      const result = combo.clear();
       return {
         result,
         events,

@@ -76,10 +76,10 @@ boundary appears, and keep the covering file next to it.
 | Transition | Invariant | Suites |
 |---|---|---|
 | Newer edit / selection while guard or create is pending | Stale intent commits nothing and emits nothing | `creation`, `guards` |
-| Effective `form.reset()` while search/create/remove/clear is pending | Reset invalidates every pending value intent, even at identical selection | `forms`, `creation`, `guards`, `remote` |
+| Effective `form.reset()` while search/create is pending | Reset invalidates every pending value intent, even at identical selection | `forms`, `creation`, `guards`, `remote` |
 | `preventDefault()` on reset | Nothing is invalidated; the pending operation may still commit | `forms` |
 | Two creation intents (Enter/Tab/blur/Add/token) | One operation runs; a repeated intent is ignored rather than queued | `creation`, `fallback`, `tokenization` |
-| `dispose()` during guard/create/load | No mutation, no late `guarderror`/`createerror`/`loaderror`/`select` | `lifecycle`, `creation`, `guards`, `remote` |
+| `dispose()` during create/load | No mutation, no late `guarderror`/`createerror`/`loaderror`/`select` | `lifecycle`, `creation`, `guards`, `remote` |
 | Rebuild (`configure`/`upgrade`) while an operation is pending | Transient intent dropped; native selection and explicit order preserved | `lifecycle`, `combobox-element`, `declarative` |
 | Public value/catalogue mutation during an await | Result never overwrites newer native state; a matching option added through `addOption()` is selected instead of a twin | `sync`, `catalogue`, `guards`, `creation` |
 | Reset vs external native `selected` change | Native state re-read at the authority boundary, not inferred from the IDL property | `forms`, `sync` |
@@ -289,12 +289,12 @@ Tokenizer coverage must include the “a refused token must not cut the remainin
 ## M. Clear / remove / guards
 
 - [x] clear single (covered by the `forms.spec.js` required-validity clear test).
-- [x] clear multiple (`guards.clear` confirmation path, `guards.spec.js`).
+- [x] clear multiple through application-owned confirmation (`guards.spec.js`).
 - [x] beforeclear cancellation (`events.spec.js`).
 - [x] beforeremove cancellation (`events.spec.js`).
 - [x] clear does not remove disabled selections unless policy explicitly allows it (`selection.spec.js` `mixedclear` case).
 - [x] external clear button can call API without DOM hacks (`selection.spec.js`, fixture-bound `#ext-clear`).
-- [x] async confirmation design gets dedicated tests (guards `add`/`remove`/`clear` refusals and rejections, `guards.spec.js`).
+- [x] async creation confirmation gets dedicated tests (`guards.add` refusals and rejections, `guards.spec.js`); remove/clear confirmations are application-owned veto-and-retry paths.
 
 ## N. Selection order
 

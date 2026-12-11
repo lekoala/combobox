@@ -119,7 +119,7 @@ test("removal renders remaining chips once while external changes still refresh 
       },
     });
     renders.length = 0;
-    await combo.remove("1");
+    combo.remove("1");
     const removed = renders.splice(0);
     source.options[2].selected = true;
     source.dispatchEvent(new Event("change", { bubbles: true }));

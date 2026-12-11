@@ -460,7 +460,7 @@ test.describe("Remote loading", () => {
       const combo = Combobox.getOrCreateInstance(select, { debounce: 0 });
       combo.select({ value: "loop", label: "Loop A" });
       const whileSelected = Array.from(select.selectedOptions, (option) => option.value);
-      await combo.remove("loop");
+      combo.remove("loop");
       const afterDeselect = Array.from(select.selectedOptions, (option) => option.value);
       combo.setOptions([{ value: "n1", label: "New One" }]);
       return {

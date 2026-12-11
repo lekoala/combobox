@@ -131,7 +131,7 @@ box.configure({
 });
 ```
 
-`createOnBlur`, multi-character separators and asynchronous `guards` exist, but application-specific plugins should stay in the application.
+`createOnBlur`, multi-character separators and the asynchronous `guards.add` creation seam exist, but application-specific plugins should stay in the application.
 
 ## 4. Remote search: callback → promise
 
@@ -193,8 +193,8 @@ combo.getSelectedValues();                      // array of strings
 combo.getSelectedItems();                       // normalized selected items
 combo.select("existing-value");                 // existing native option only
 combo.select({ value: "42", label: "Jane" });     // materialize if absent
-await combo.remove("42");                       // Promise<boolean>
-await combo.clear();                            // Promise<boolean>
+combo.remove("42");                             // boolean, synchronous
+combo.clear();                                  // boolean, synchronous
 combo.show();
 combo.hide();
 combo.sync();                                   // after direct source DOM changes

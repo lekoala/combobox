@@ -39,7 +39,7 @@ test.describe("Readonly interaction and programmatic values", () => {
       await tick(30);
       const afterChipBackspace = Array.from(select.selectedOptions, (o) => o.value);
 
-      const removed = await combo.remove("a");
+      const removed = combo.remove("a");
       const result = {
         removeButtons,
         openOnFocus,

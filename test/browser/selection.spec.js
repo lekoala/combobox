@@ -32,7 +32,7 @@ test.describe("Selection and clearing", () => {
     const state = await page.evaluate(async () => {
       const select = document.getElementById("mixedclear");
       const combo = Combobox.getOrCreateInstance(select);
-      const result = await combo.clear();
+      const result = combo.clear();
       return {
         result,
         selected: Array.from(select.selectedOptions, (o) => o.value),
@@ -152,5 +152,36 @@ test.describe("select single/multiple source mapping", () => {
 
     await init(page, "disc");
     await expect(page.locator("#disc + .cb-control .cb-input#disc-filter")).toHaveCount(1);
+  });
+
+  test("a single selection closes before its native notifications", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
+
+    await init(page, "wrapped");
+    const state = await page.evaluate(() => {
+      const source = document.getElementById("wrapped");
+      const combo = Combobox.getInstance(source);
+      combo.show();
+      const seen = [];
+      for (const type of ["input", "change"]) {
+        source.addEventListener(type, () =>
+          seen.push({
+            type,
+            open: combo.isOpen(),
+            expanded: combo.input.getAttribute("aria-expanded"),
+            text: combo.input.value,
+          }),
+        );
+      }
+      combo.select("w1");
+      return { seen, open: combo.isOpen() };
+    });
+    expect(state).toEqual({
+      seen: [
+        { type: "input", open: false, expanded: "false", text: "Wizard" },
+        { type: "change", open: false, expanded: "false", text: "Wizard" },
+      ],
+      open: false,
+    });
   });
 });

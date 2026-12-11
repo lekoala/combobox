@@ -18,6 +18,13 @@ const options: ComboboxOptions = {
   match: "fuzzy",
   maxItems: 3,
   create: true,
+  guards: {
+    async add({ label }, { input, signal }) {
+      void input;
+      void signal;
+      return label.length > 0;
+    },
+  },
   async load(query, { signal, cursor, source, input, combobox }) {
     void source;
     void input;
@@ -33,6 +40,10 @@ Combobox.setDefaultChipClass("badge primary");
 const combo = new Combobox(select, options);
 void combo.setQuery("doctor", { show: true });
 void combo.clearQuery();
+const removed: boolean = combo.remove("react");
+const cleared: boolean = combo.clear();
+void removed;
+void cleared;
 
 const shell = document.createElement("div");
 const anchored = new Combobox(select, { anchor: shell });
