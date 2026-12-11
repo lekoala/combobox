@@ -2938,12 +2938,21 @@ export class Combobox {
             input.value = "";
             input.focus();
           }
-        : undefined;
+        : !fallback && !token && this.isMultiple && this.#suppressReopen
+          ? () => {
+              input.value = "";
+              this.refresh();
+              this.hide();
+            }
+          : undefined;
     const createdFinalize =
       !fallback && !token
         ? () => {
+            // Blur creation owns both the draft cleanup and the picker close in
+            // `finalize`, so they are final before native notifications for
+            // existing matches as well as brand-new options.
+            if (this.isMultiple && this.#suppressReopen) return;
             input.value = "";
-            if (this.isMultiple && this.#suppressReopen) this.refresh();
           }
         : undefined;
 
@@ -2993,11 +3002,14 @@ export class Combobox {
     };
 
     const result = /** @type {CreationOutcome | Promise<CreationOutcome | null> | null} */ (
-      this.#serializeCreation(operation, input)
+      this.#serializeCreation(operation)
     );
     const finish = (/** @type {CreationOutcome | null} */ outcome) => {
       if (!outcome) return null;
       if (outcome.kind === "idempotent") {
+        // A token batch owns the original input until it computes its remainder:
+        // an already-selected token is consumed without touching that draft.
+        if (token) return outcome;
         // No native mutation and no creation notification: consume the draft and
         // reflect that state directly. This must not start a remote load.
         input.value = "";
@@ -3020,8 +3032,8 @@ export class Combobox {
    * `#commitEpoch` covers every authority change (native value events,
    * programmatic selection, effective form reset), so a reset invalidates a
    * pending creation even when it restores the same selected options.
-   * Creation locks the interaction input while it runs; a programmatic value
-   * change is still a newer intent and invalidates the pending operation.
+   * Asynchronous preparation may lock the interaction input; a programmatic
+   * value change is still a newer intent and invalidates the pending operation.
    * @param {HTMLInputElement} input
    * @returns {() => boolean}
    */
@@ -3068,10 +3080,9 @@ export class Combobox {
    * Intentional catalogue duplicates are untouched.
    * @template T
    * @param {() => T | Promise<T>} operation
-   * @param {HTMLInputElement} input
    * @returns {T | Promise<T | null> | null} Null when the operation was not started.
    */
-  #serializeCreation(operation, input) {
+  #serializeCreation(operation) {
     if (this.#creationActive || !this.#alive()) return null;
     this.#creationActive = true;
     /** @type {T | Promise<T>} */
@@ -3086,16 +3097,13 @@ export class Combobox {
       this.#creationActive = false;
       return result;
     }
-    const unlock = this.#lockInteractionInput(input);
     return result.then(
       (value) => {
         this.#creationActive = false;
-        unlock();
         return value;
       },
       (error) => {
         this.#creationActive = false;
-        unlock();
         throw error;
       },
     );
@@ -3119,9 +3127,39 @@ export class Combobox {
     { fallback = false, token = false, finalize = undefined, createdFinalize = undefined } = {},
   ) {
     const isCurrent = this.#creationIntent(input);
+    /** @type {(() => void) | null} */
+    let unlockInput = null;
+    const lockInput = () => {
+      // A callback may dispose the instance before returning its Promise. A
+      // dead engine must not relock the input that dispose() just restored.
+      if (unlockInput || !this.#alive()) return;
+      unlockInput = this.#lockInteractionInput(input);
+    };
+    const releaseInput = () => {
+      const unlock = unlockInput;
+      unlockInput = null;
+      unlock?.();
+    };
+    const finishCreated = (/** @type {any} */ result) => {
+      // Preparation ends before validation and the synchronous native commit:
+      // native input/change listeners never observe the preparation lock.
+      releaseInput();
+      return this.#finishCreatedResult(label, result, isCurrent, {
+        token,
+        finalize,
+        createdFinalize,
+      });
+    };
+    const fail = (/** @type {any} */ error) => {
+      releaseInput();
+      return this.#creationError(label, error);
+    };
     const guard = this.#runGuard("add", { label }, input);
     const afterGuard = (/** @type {{ ok: boolean, refused?: boolean, error?: any }} */ verdict) => {
-      if (!verdict.ok || !isCurrent()) return null;
+      if (!verdict.ok || !isCurrent()) {
+        releaseInput();
+        return null;
+      }
 
       const before = emit(
         this.source,
@@ -3132,14 +3170,13 @@ export class Combobox {
         },
         { cancelable: true },
       );
-      if (before.defaultPrevented || !this.#alive()) return null;
+      if (before.defaultPrevented || !this.#alive()) {
+        releaseInput();
+        return null;
+      }
 
       if (typeof this.options.create !== "function") {
-        return this.#finishCreatedResult(label, { value: label, label }, isCurrent, {
-          token,
-          finalize,
-          createdFinalize,
-        });
+        return finishCreated({ value: label, label });
       }
 
       /** @type {any} */
@@ -3153,15 +3190,13 @@ export class Combobox {
           ...(fallback ? { fallback: true } : {}),
         });
       } catch (error) {
-        return this.#creationError(label, error);
+        return fail(error);
       }
       if (!isThenable(result)) {
-        return this.#finishCreatedResult(label, result, isCurrent, {
-          token,
-          finalize,
-          createdFinalize,
-        });
+        return finishCreated(result);
       }
+
+      lockInput();
 
       // Only remote preparation paints a loading row. A synchronous callback
       // result is already final and must not produce an invisible flicker.
@@ -3176,19 +3211,17 @@ export class Combobox {
       return result.then(
         (created) => {
           settle();
-          return this.#finishCreatedResult(label, created, isCurrent, {
-            token,
-            finalize,
-            createdFinalize,
-          });
+          return finishCreated(created);
         },
         (error) => {
           settle();
-          return this.#creationError(label, error);
+          return fail(error);
         },
       );
     };
-    return isThenable(guard) ? guard.then(afterGuard) : afterGuard(guard);
+    if (!isThenable(guard)) return afterGuard(guard);
+    lockInput();
+    return guard.then(afterGuard);
   }
 
   /** @param {string} label @param {any} error @returns {null} */
@@ -3445,7 +3478,7 @@ export class Combobox {
           }
         );
         if (isThenable(applied)) {
-          return applied.then(after, (error) => {
+          return applied.then(after).catch((error) => {
             finish(null);
             throw error;
           });
@@ -3696,7 +3729,7 @@ export class Combobox {
    * @returns {boolean}
    */
   #removeOption(option, { finalize = undefined } = {}) {
-    if (!this.#isRemovable(option)) return false;
+    if (this.#resetPending || !this.#alive() || !this.#isRemovable(option)) return false;
     const item = optionToItem(option);
     const before = emit(this.source, "combobox:beforeremove", { combobox: this, item }, { cancelable: true });
     // The gate is cancellation-only; it is not a supported mutation point.
@@ -3913,6 +3946,9 @@ export class Combobox {
       this.options.coordinateSpace === "document" ? "document" : "viewport",
       this.#inputEl(),
     );
+    // `toggle` events are task-queued, while callers may commit a value in the
+    // same task. The aria state follows the authoritative open/close call.
+    this.#inputEl().setAttribute("aria-expanded", "true");
     openCombobox = this;
     return true;
   }
@@ -3927,6 +3963,7 @@ export class Combobox {
     if (before.defaultPrevented) return false;
     this.#closeEpoch++;
     this.#picker?.close();
+    this.#inputEl().setAttribute("aria-expanded", "false");
     if (openCombobox === this) openCombobox = null;
     return true;
   }

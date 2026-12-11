@@ -1026,4 +1026,92 @@ test.describe("Synchronous local creation", () => {
       "combobox:create",
     ]);
   });
+
+  test("the preparation lock ends before native creation notifications", async ({ page }) => {
+    const state = await page.evaluate(async () => {
+      const source = document.getElementById("tags");
+      let release;
+      let started;
+      const ready = new Promise((resolve) => {
+        started = resolve;
+      });
+      const combo = new Combobox(source, {
+        create: (label) =>
+          new Promise((resolve) => {
+            release = () => resolve({ value: label, label });
+            started();
+          }),
+      });
+      const duringNative = [];
+      for (const type of ["input", "change"]) {
+        source.addEventListener(type, () => duringNative.push({ type, readOnly: combo.input.readOnly }));
+      }
+      combo.input.focus();
+      combo.input.value = "Remote";
+      combo.input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+      await ready;
+      const readOnlyDuringPreparation = combo.input.readOnly;
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return {
+        readOnlyDuringPreparation,
+        duringNative,
+        readOnlyAfter: combo.input.readOnly,
+        selected: Array.from(source.selectedOptions, (option) => option.value),
+      };
+    });
+    expect(state).toEqual({
+      readOnlyDuringPreparation: true,
+      duringNative: [
+        { type: "input", readOnly: false },
+        { type: "change", readOnly: false },
+      ],
+      readOnlyAfter: false,
+      selected: ["1", "Remote"],
+    });
+  });
+
+  test("a blur creation closes the picker before native notifications", async ({ page }) => {
+    const state = await page.evaluate(async () => {
+      const source = document.getElementById("tags");
+      const combo = new Combobox(source, { create: true, createOnBlur: true });
+      const duringNative = [];
+      for (const type of ["input", "change"]) {
+        source.addEventListener(type, () =>
+          duringNative.push({
+            type,
+            open: combo.isOpen(),
+            expanded: combo.input.getAttribute("aria-expanded"),
+            text: combo.input.value,
+          }),
+        );
+      }
+      combo.input.focus();
+      combo.show();
+      combo.input.value = "Blur created";
+      const outside = document.createElement("button");
+      document.body.append(outside);
+      outside.focus();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      const result = {
+        duringNative,
+        open: combo.isOpen(),
+        expanded: combo.input.getAttribute("aria-expanded"),
+        selected: Array.from(source.selectedOptions, (option) => option.value),
+      };
+      outside.remove();
+      return result;
+    });
+    expect(state).toEqual({
+      duringNative: [
+        { type: "input", open: false, expanded: "false", text: "" },
+        { type: "change", open: false, expanded: "false", text: "" },
+      ],
+      open: false,
+      expanded: "false",
+      selected: ["1", "Blur created"],
+    });
+  });
 });

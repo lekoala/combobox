@@ -593,7 +593,9 @@ Only one creation runs at a time. A repeated Enter/Tab/blur (or Add click) while
 creation is pending is ignored rather than queued; issue a fresh intent after
 the operation finishes. Fully local creation is synchronous. When `guards.add`
 or `create()` returns an actual Promise, the interaction input is temporarily
-`readonly`, so typing cannot interleave with preparation. `create()` and
+`readonly`, so typing cannot interleave with preparation. The lock ends when
+preparation ends, before validation, the synchronous commit and native value
+notifications. `create()` and
 `guards.add` are preparation: they may resolve server data or business
 authorization, but the local native mutation is synchronous once they settle.
 A successful materialized creation runs a single post-commit search (owned by
@@ -667,7 +669,7 @@ Contract:
 
 - `false` is a **voluntary refusal**: creation is blocked and nothing mutates.
 - A **rejection is an application error**: `combobox:guarderror` (detail `{ guard, error }`) fires and creation is blocked. Do not reject for a user cancelling a dialog — that must resolve `false`.
-- The guard runs on both user and programmatic creation paths. `beforecreate`/`beforeselect` still fire (synchronously, cancellable) only after it has passed.
+- The guard runs on every typed creation pipeline (picker, fallback Add control and separator tokens). Programmatic `select({ value, label })` is an explicit application mutation/external-create seam and never runs it; use `combobox:beforeselect` for a rule covering every addition. `beforecreate`/`beforeselect` still fire (synchronously, cancellable) only after the guard has passed.
 - A guard that settles after `dispose()` mutates nothing and emits no `guarderror`.
 - `guards.add` applies to brand-new items only: an existing match is selected without running it.
 - Removal and clearing have no async guard. They are synchronous mutations; applications own confirmation and retry flows around `combobox:beforeremove`/`combobox:beforeclear`.
@@ -828,7 +830,7 @@ toggle. Reaching `maxItems` never blocks a deselection; it only blocks additions
   `setOptions()` when `allow-empty-option` admits it; otherwise those APIs throw
   / skip it so the placeholder convention stays the single-select default.
 
-`remove()` and `clear()` are synchronous boolean mutations. They return `false` when the operation is ineligible, vetoed by the synchronous `before*` event, or runs on a disposed instance. There is no asynchronous remove/clear guard: an application that needs confirmation owns that workflow, then calls the mutation once confirmed. For an asynchronous dialog, cancel the first attempt in `combobox:beforeremove`/`combobox:beforeclear`, start the dialog, and retry the same synchronous mutation after confirmation (with application state marking the retry as approved). Disposal remains a lifecycle transition and may happen inside the synchronous gate; ordinary mutation from the listener is unsupported.
+`remove()` and `clear()` are synchronous boolean mutations. They return `false` when the operation is ineligible, vetoed by the synchronous `before*` event, or runs on a disposed instance. There is no asynchronous remove/clear guard: an application that needs confirmation owns that workflow, then calls the mutation once confirmed. For an asynchronous dialog, cancel the first attempt in `combobox:beforeremove`/`combobox:beforeclear`, start the dialog, and retry the same synchronous mutation after confirmation (with application state marking the retry as approved). Retry removal with the exact `<option>` shown in the dialog, not a bare value that may resolve to another duplicate. For `clear()`, bind approval to the selection shown in the dialog and revalidate it before retrying; if the selection changed meanwhile, ask again instead of clearing a value the user never confirmed. Disposal remains a lifecycle transition and may happen inside the synchronous gate; ordinary mutation from the listener is unsupported.
 
 `clear()` on a **multiple** select deselects every selectable option. On a
 **single** select it deselects the current option and the browser collapses the

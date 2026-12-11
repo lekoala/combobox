@@ -262,6 +262,26 @@ test.describe("Reset and durable selections", () => {
     expect(state.chips).toEqual(["1", "B"]);
     expect(state.input).toBe("");
   });
+
+  test("toggle removal cannot bypass a pending form reset", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
+    const state = await page.evaluate(async () => {
+      const source = document.getElementById("tags");
+      const combo = new Combobox(source, { toggleSelected: true, autoselectFirst: true });
+      combo.input.focus();
+      combo.search("", { show: true, reason: "api" });
+      source.form.reset();
+      combo.input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      return {
+        selected: Array.from(source.selectedOptions, (option) => option.value),
+        chips: Array.from(combo.chips.children, (chip) => chip.dataset.value),
+      };
+    });
+    expect(state).toEqual({ selected: ["1"], chips: ["1"] });
+  });
 });
 
 test.describe("Submission and validation", () => {

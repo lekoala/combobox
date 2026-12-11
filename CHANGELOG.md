@@ -33,6 +33,9 @@ The changelog highlights user-facing changes rather than listing every build, de
 - A nested application `change` listener is no longer suppressed together with the engine-generated change event.
 - A public mutation started from a token notification now ends that token batch's authority instead of letting the stale batch create or select the remaining tokens.
 - Created options are materialized only after `combobox:beforeselect` authorizes the selection, so vetoing creation exposes no transient catalogue entry even inside the gate.
+- An already-selected separator token no longer consumes the trailing incomplete draft, and an error while resuming an asynchronous token no longer blocks later batches.
+- Asynchronous creation releases its `readonly` input lock before validation, commit and native notifications, and a creation callback that disposes the instance can no longer relock the restored input.
+- Blur-driven creation now closes the picker and updates `aria-expanded` before native notifications, and toggle removal respects a pending form reset.
 - The `en` locale reuses the immutable engine catalog, restoring `Loading…` and the canonical curly quotes after any other locale import.
 - The syntax gate now parses `src/locales/` too, and the package gate rejects wildcard `exports`/`sideEffects` targets that match no shipped file.
 

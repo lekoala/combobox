@@ -288,15 +288,24 @@ source.addEventListener("combobox:beforeremove", (event) => {
 });
 
 let clearApproved = false;
-source.addEventListener("combobox:beforeclear", (event) => {
-  if (clearApproved) return;
-  event.preventDefault();
-  void confirmDialog("Clear all?").then((ok) => {
+const confirmClear = () => {
+  const shownSelection = Array.from(source.selectedOptions);
+  void confirmDialog(`Clear ${shownSelection.length} item(s)?`).then((ok) => {
     if (!ok) return;
+    const current = Array.from(source.selectedOptions);
+    const unchanged =
+      current.length === shownSelection.length && shownSelection.every((option) => option.selected);
+    // The dialog no longer describes the value: ask again before clearing it.
+    if (!unchanged) return confirmClear();
     clearApproved = true;
     combo.clear();                 // synchronous commit
     clearApproved = false;
   });
+};
+source.addEventListener("combobox:beforeclear", (event) => {
+  if (clearApproved) return;
+  event.preventDefault();
+  confirmClear();
 });
 ```
 
@@ -305,10 +314,12 @@ button), the even simpler form is `if (await confirmDialog("Clear all?")) combo.
 
 ### Scope: creation is guarded, selecting an existing option is not
 
-`guards.add` runs **only for a brand-new item** — an existing native or
-transient match is selected before any guard runs. The exclusive-pair rule
-above blocks *creating* `ms.x`, but picking an existing `ms.x` from the list
-still bypasses it.
+`guards.add` runs **only for a brand-new item** in the typed creation pipeline —
+an existing native or transient match is selected before any guard runs. The
+exclusive-pair rule above blocks *creating* `ms.x`, but picking an existing
+`ms.x` from the list still bypasses it. Programmatic
+`select({ value, label })` is an explicit application mutation/external-create
+seam and never runs the guard either.
 
 For a rule that must block **every** addition, use the synchronous
 `combobox:beforeselect` event, which fires on the native source before any

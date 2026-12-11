@@ -534,6 +534,48 @@ test.describe("Dispose from a cancellable value event", () => {
   });
 });
 
+test.describe("Dispose during creation preparation", () => {
+  test.beforeEach(async ({ page }) => {
+    await setup(page, "/test/fixtures/identity.html");
+  });
+
+  test("a creation callback that disposes before returning a Promise never relocks the restored input", async ({
+    page,
+  }) => {
+    test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
+    const state = await page.evaluate(async () => {
+      const source = document.createElement("select");
+      source.multiple = true;
+      document.body.append(source);
+      let release;
+      let combo;
+      combo = new Combobox(source, {
+        create: (label) => {
+          combo.dispose();
+          return new Promise((resolve) => {
+            release = () => resolve({ value: label, label });
+          });
+        },
+      });
+      const input = combo.input;
+      input.focus();
+      input.value = "Disposed";
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      const readOnlyAfterStart = input.readOnly;
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const result = {
+        readOnlyAfterStart,
+        readOnlyAfterSettle: input.readOnly,
+        disposed: Combobox.getInstance(source) === null,
+      };
+      source.remove();
+      return result;
+    });
+    expect(state).toEqual({ readOnlyAfterStart: false, readOnlyAfterSettle: false, disposed: true });
+  });
+});
+
 test.describe("Direct reconstruction", () => {
   test.beforeEach(async ({ page }) => {
     await setup(page, "/test/fixtures/identity.html");

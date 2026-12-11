@@ -107,9 +107,9 @@ field protects one narrow authority or interaction transition:
 
 | State | Protected authority | Lifetime / write paths | Reduction result |
 |---|---|---|---|
-| `#creationActive` | creation single-flight | entered by `#serializeCreation`, released before a synchronous result or when asynchronous preparation settles | retained: per-creation serialization is still required |
+| `#creationActive` | creation single-flight | entered by `#serializeCreation`, released before a synchronous result or when the asynchronous operation (preparation plus synchronous commit) settles | retained: per-creation serialization is still required |
 | `#tokenBatchActive` | one sequential token batch and recursion suppression | entered by `#processTokens`, released when the batch finishes | retained: a batch spans several per-token notifications, so it is not the same lifetime as `#creationActive` |
-| `#creationInputLocked` | readonly projection during actual async preparation | locked when a guard/create Promise appears, unlocked when it settles | replaces the former counter; synchronous local creation/tokenization never locks |
+| `#creationInputLocked` | readonly projection during actual async preparation | locked when the first guard/create Promise appears, unlocked when preparation ends and before validation/commit | replaces the former counter; synchronous local creation/tokenization never locks |
 | `#creating` | async `create()` callback in flight | set only for a Promise-returning `create()` and cleared on settle | rendering/busy projection, not mutation authority |
 | `#loading`, `#loadController`, `#nextCursor` | remote request state, cancellation and pagination | owned by search/load; aborted or ignored when superseded | unchanged: asynchronous data is preparation, never a suspended value mutation |
 | `#editEpoch` | typed-input intent | incremented by user edits and reset invalidation | retained for stale creation/token detection; equality/inequality checks only |
@@ -428,7 +428,7 @@ DOM event cancellation is synchronous. Only brand-new creation has an explicit a
 
 ```js
 guards: {
-  add: async (label, context) => boolean,
+  add: async ({ label }, context) => boolean,
 }
 ```
 
@@ -515,7 +515,9 @@ the application or user can issue a fresh intent after the current operation
 finishes. Fully local creation/tokenization is synchronous and needs no lock.
 When a guard or `create()` returns an actual Promise, the interaction input is
 temporarily readonly, so free typing cannot split preparation into competing
-suspended mutations. Programmatic writes remain possible and count as newer
+suspended mutations. The readonly projection ends as soon as preparation ends,
+before validation, the synchronous commit and native value notifications.
+Programmatic writes remain possible and count as newer
 authority; a newer edit, selection, effective reset or disposal wins and the
 stale preparation commits nothing. The selection commit owns the post-commit
 picker transition (search, close or exact active-row restoration) before the

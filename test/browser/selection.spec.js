@@ -165,7 +165,12 @@ test.describe("select single/multiple source mapping", () => {
       const seen = [];
       for (const type of ["input", "change"]) {
         source.addEventListener(type, () =>
-          seen.push({ type, open: combo.isOpen(), text: combo.input.value }),
+          seen.push({
+            type,
+            open: combo.isOpen(),
+            expanded: combo.input.getAttribute("aria-expanded"),
+            text: combo.input.value,
+          }),
         );
       }
       combo.select("w1");
@@ -173,8 +178,8 @@ test.describe("select single/multiple source mapping", () => {
     });
     expect(state).toEqual({
       seen: [
-        { type: "input", open: false, text: "Wizard" },
-        { type: "change", open: false, text: "Wizard" },
+        { type: "input", open: false, expanded: "false", text: "Wizard" },
+        { type: "change", open: false, expanded: "false", text: "Wizard" },
       ],
       open: false,
     });
