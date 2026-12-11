@@ -277,7 +277,7 @@ test.describe("Selection order", () => {
       const combo = Combobox.getOrCreateInstance(select, { selectionOrder: "selected" });
       combo.select("b");
       combo.select("c"); // a, b, c
-      await combo.remove("b"); // a, c
+      combo.remove("b"); // a, c
       combo.select("b"); // a, c, b
       return {
         values: combo.getSelectedValues(),

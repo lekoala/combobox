@@ -100,7 +100,7 @@ test("author classes survive value and catalogue updates, reset and disposal", a
     record();
     await combo.select("2");
     record();
-    await combo.remove("1");
+    combo.remove("1");
     record();
     combo.sync();
     record();

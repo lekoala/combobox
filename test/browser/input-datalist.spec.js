@@ -116,7 +116,7 @@ test.describe("Query state after programmatic value changes", () => {
       await combo.setQuery("Bru", { show: false });
       combo.select("Brussels");
       const afterSelect = snapshot();
-      const cleared = await combo.clear();
+      const cleared = combo.clear();
       const afterClear = snapshot();
       combo.dispose();
       form.remove();
@@ -145,7 +145,7 @@ test.describe("Query state after programmatic value changes", () => {
       document.body.append(select);
       const combo = Combobox.getOrCreateInstance(select);
       await combo.setQuery("Par", { show: false });
-      const cleared = await combo.clear();
+      const cleared = combo.clear();
       const result = {
         cleared,
         query: combo.query,

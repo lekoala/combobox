@@ -145,36 +145,40 @@ test.describe("Internal blur and async creation completion", () => {
     });
   }
 
-  test("disposing in combobox:create stops the final input write", async ({ page }) => {
+  test("creation input cleanup precedes native and create notifications", async ({ page }) => {
     const state = await page.evaluate(async () => {
       const source = document.getElementById("tags");
       const combo = new Combobox(source, { create: async (label) => ({ value: label, label }) });
       const input = combo.input;
-      let writes = 0;
-      source.addEventListener("combobox:create", () => {
-        combo.dispose();
-        const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
-        Object.defineProperty(input, "value", {
-          get() {
-            return descriptor.get.call(this);
-          },
-          set(value) {
-            writes++;
-            descriptor.set.call(this, value);
-          },
-        });
-      });
       input.value = "New";
       await combo.search("New", { show: true });
+
+      const events = [];
+      const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+      Object.defineProperty(input, "value", {
+        get() {
+          return descriptor.get.call(this);
+        },
+        set(value) {
+          events.push({ type: "write", text: value });
+          descriptor.set.call(this, value);
+        },
+      });
+      for (const type of ["input", "change", "combobox:create"]) {
+        source.addEventListener(type, () => events.push({ type, text: input.value }));
+      }
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
       await new Promise((resolve) => setTimeout(resolve, 0));
-      return {
-        writes,
-        disposed: Combobox.getInstance(source) === null,
-        values: [...source.selectedOptions].map((option) => option.value),
-      };
+      return { events, values: [...source.selectedOptions].map((option) => option.value) };
     });
-    expect(state).toEqual({ writes: 0, disposed: true, values: ["1", "New"] });
+    expect(state.values).toEqual(["1", "New"]);
+    const types = state.events.map((event) => event.type);
+    expect(types.lastIndexOf("write")).toBeGreaterThanOrEqual(0);
+    expect(types.indexOf("input")).toBeGreaterThan(types.lastIndexOf("write"));
+    expect(types.slice(types.indexOf("input"))).toEqual(["input", "change", "combobox:create"]);
+    expect(state.events.filter((event) => event.type !== "write").every((event) => event.text === "")).toBe(
+      true,
+    );
   });
 });
 
@@ -970,4 +974,56 @@ test.describe("Async creation intent validity", () => {
       }
     }
   }
+});
+
+test.describe("Synchronous local creation", () => {
+  test.beforeEach(async ({ page }) => {
+    await setup(page, "/test/fixtures/features.html");
+    test.skip(!(await modernSupported(page)), "Modern Popover support is required");
+  });
+
+  test("a local creation commits before the activation returns", async ({ page }) => {
+    const state = await page.evaluate(() => {
+      const source = document.getElementById("tags");
+      const combo = new Combobox(source, { create: true });
+      combo.input.focus();
+      combo.input.value = "New";
+      combo.input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+      return {
+        selected: Array.from(source.selectedOptions, (option) => option.value),
+        text: combo.input.value,
+        readOnly: combo.input.readOnly,
+      };
+    });
+    expect(state).toEqual({ selected: ["1", "New"], text: "", readOnly: false });
+  });
+
+  test("the post-selection search is final before native creation notifications", async ({ page }) => {
+    const state = await page.evaluate(() => {
+      const source = document.getElementById("tags");
+      const combo = new Combobox(source, { create: true });
+      combo.input.focus();
+      const events = [];
+      combo.input.addEventListener("beforefilter", (event) => events.push(`before:${event.detail.reason}`));
+      combo.input.addEventListener("filter", () => events.push("filter"));
+      for (const type of ["input", "change", "combobox:select", "combobox:create"]) {
+        source.addEventListener(type, () => events.push(type));
+      }
+      combo.input.value = "New";
+      combo.input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+      return events;
+    });
+    expect(state).toEqual([
+      "before:select",
+      "filter",
+      "input",
+      "change",
+      "combobox:select",
+      "combobox:create",
+    ]);
+  });
 });

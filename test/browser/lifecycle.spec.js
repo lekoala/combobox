@@ -210,62 +210,6 @@ test.describe("Pending operations and attribute restoration", () => {
     await setup(page, IDENTITY_HTML);
   });
 
-  test("a guard resolving after dispose mutates nothing", async ({ page }) => {
-    test.skip(!(await modernSupported(page)), MODERN);
-    const state = await page.evaluate(async () => {
-      const form = document.createElement("form");
-      form.innerHTML = `<select name="choice" multiple><option value="a" selected>A</option></select>`;
-      document.body.append(form);
-      const select = form.querySelector("select");
-      let release;
-      const combo = Combobox.getOrCreateInstance(select, {
-        guards: { remove: () => new Promise((resolve) => (release = resolve)) },
-      });
-      const pending = combo.remove("a");
-      combo.dispose();
-      release(true);
-      const result = {
-        settled: await pending,
-        selected: Array.from(select.selectedOptions, (o) => o.value),
-      };
-      form.remove();
-      return result;
-    });
-
-    expect(state.settled).toBe(false);
-    expect(state.selected).toEqual(["a"]);
-  });
-
-  test("a guard rejecting after dispose emits no guarderror", async ({ page }) => {
-    test.skip(!(await modernSupported(page)), MODERN);
-    const state = await page.evaluate(async () => {
-      const form = document.createElement("form");
-      form.innerHTML = `<select name="choice" multiple><option value="a" selected>A</option></select>`;
-      document.body.append(form);
-      const select = form.querySelector("select");
-      const errors = [];
-      select.addEventListener("combobox:guarderror", () => errors.push("guarderror"));
-      let reject;
-      const combo = new Combobox(select, {
-        guards: {
-          remove: () =>
-            new Promise((_, rejectGuard) => {
-              reject = rejectGuard;
-            }),
-        },
-      });
-      const pending = combo.remove("a");
-      combo.dispose();
-      reject(new Error("late boom"));
-      const settled = await pending;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      form.remove();
-      return { settled, errors, selected: Array.from(select.selectedOptions, (o) => o.value) };
-    });
-
-    expect(state).toEqual({ settled: false, errors: [], selected: ["a"] });
-  });
-
   test("a create rejecting after dispose emits no createerror", async ({ page }) => {
     test.skip(!(await modernSupported(page)), MODERN);
     const state = await page.evaluate(async () => {
@@ -556,7 +500,7 @@ test.describe("Dispose from a cancellable value event", () => {
         source.addEventListener("change", () => changes++);
         const combo = new Combobox(source);
         source.addEventListener(`combobox:${event}`, () => combo.dispose());
-        const result = event === "beforeremove" ? await combo.remove("a") : await combo.clear();
+        const result = event === "beforeremove" ? combo.remove("a") : combo.clear();
         return {
           result,
           selected: [...source.selectedOptions].map((option) => option.value),

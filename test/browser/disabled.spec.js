@@ -77,8 +77,8 @@ test.describe("Disabled optgroups", () => {
         form.querySelectorAll(".cb-chip"),
         (chip) => chip.querySelector(".cb-chip-remove") !== null,
       );
-      const removedLocked = await combo.remove(locked);
-      const cleared = await combo.clear();
+      const removedLocked = combo.remove(locked);
+      const cleared = combo.clear();
       const result = {
         chipButtons,
         removedLocked,

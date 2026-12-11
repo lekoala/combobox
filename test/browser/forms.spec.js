@@ -262,42 +262,6 @@ test.describe("Reset and durable selections", () => {
     expect(state.chips).toEqual(["1", "B"]);
     expect(state.input).toBe("");
   });
-
-  test("an effective reset invalidates a pending removal when the option stays selected", async ({
-    page,
-  }) => {
-    test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
-    const state = await page.evaluate(async () => {
-      const source = document.getElementById("tags");
-      const form = source.form;
-      let release;
-      let started;
-      const ready = new Promise((resolve) => {
-        started = resolve;
-      });
-      const events = [];
-      for (const type of ["combobox:remove", "input", "change"])
-        source.addEventListener(type, () => events.push(type));
-
-      const combo = new Combobox(source, {
-        guards: {
-          remove: () =>
-            new Promise((resolve) => {
-              release = resolve;
-              started();
-            }),
-        },
-      });
-      const pending = combo.remove("1");
-      await ready;
-      form.reset();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      release(true);
-      const removed = await pending;
-      return { removed, selected: Array.from(source.selectedOptions, (option) => option.value), events };
-    });
-    expect(state).toEqual({ removed: false, selected: ["1"], events: [] });
-  });
 });
 
 test.describe("Submission and validation", () => {

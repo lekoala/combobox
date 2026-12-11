@@ -711,3 +711,26 @@ test.describe("Disabled token matches", () => {
     expect(state).toEqual({ text: "Blocked;", selected: [false, true, false], count: 3 });
   });
 });
+
+test.describe("Synchronous local tokenization", () => {
+  test("local separator tokens commit before the input event returns", async ({ page }) => {
+    await setup(page, "/test/fixtures/elements.html");
+    test.skip(!(await modernSupported(page)), "Modern Popover support is required");
+    const state = await page.evaluate(() => {
+      const select = document.createElement("select");
+      select.multiple = true;
+      document.body.append(select);
+      const combo = new Combobox(select, { create: true, separators: [","] });
+      combo.input.value = "A,B,rest";
+      combo.input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      const immediate = {
+        selected: Array.from(select.selectedOptions, (option) => option.value),
+        text: combo.input.value,
+        readOnly: combo.input.readOnly,
+      };
+      select.remove();
+      return immediate;
+    });
+    expect(state).toEqual({ selected: ["A", "B"], text: "rest", readOnly: false });
+  });
+});

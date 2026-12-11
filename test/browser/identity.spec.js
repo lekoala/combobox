@@ -80,7 +80,7 @@ test.describe("Native option identity", () => {
       const select = document.getElementById("triple");
       const combo = Combobox.getOrCreateInstance(select);
       const options = Array.from(select.options);
-      await combo.remove(options[1]);
+      combo.remove(options[1]);
       return {
         selected: Array.from(select.selectedOptions, (option) => option.value),
         chips: Array.from(
@@ -139,7 +139,7 @@ test.describe("Native option identity", () => {
     const state = await page.evaluate(async () => {
       const select = document.getElementById("triple");
       const combo = Combobox.getOrCreateInstance(select);
-      await combo.remove(Array.from(select.options)[0]);
+      combo.remove(Array.from(select.options)[0]);
       const beforeReset = combo.getSelectedValues();
       document.getElementById("form").reset();
       await new Promise((resolve) => setTimeout(resolve, 40));
