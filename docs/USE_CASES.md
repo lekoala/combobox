@@ -49,7 +49,7 @@ Requirements:
 - Two models: default *pick from what remains* (selected rows hidden, re-selecting
   is a no-op) or opt-in *edit the current selection* via `toggleSelected: true`
   (or `<combo-box toggle-selected>`): selected rows stay visible and Enter/click
-  deselects them through the guarded `remove()` path. Checking keeps the filter
+  deselects them through the synchronous `remove()` path. Checking keeps the filter
   text and reflects state with `refresh()`; the manipulated row keeps active by
   exact `<option>` identity.
 
@@ -240,9 +240,9 @@ Core responsibility:
 combo.clear();
 ```
 
-with cancellation (async `guards.clear`) + native value events.
+with synchronous `combobox:beforeclear` cancellation + native value events.
 
-The clear UI is application-authored (no core auto-injected clear button); it lives wherever the app wants — near the label, in the control wrapper or on an external button — and calls `clear()`.
+The clear UI is application-authored (no core auto-injected clear button); it lives wherever the app wants — near the label, in the control wrapper or on an external button — and calls `clear()`. If the action needs confirmation, the application confirms first and then calls the synchronous mutation.
 
 The [picker composition demo](../demo/index.html#picker-composition) places
 a search-mode button above the suggestions and a **Clear all teams** button
@@ -253,27 +253,62 @@ focus to the field. The team badges sit below the field through CSS. The picker
 is still anchored to the whole control, including the badge row. In fallback
 mode the original datalist and multiple select provide the native interaction.
 
-## UC8b — Guarded mutations (business rules + confirmations)
+## UC8b — Creation guards + application-owned confirmations
 
 Real application requirement: an email list must not combine `mr.x` and `ms.x`, and destructive actions need a confirmation dialog without blocking the renderer.
 
+Creation still has an explicit async authorization seam:
+
 ```js
 guards: {
-  add: async (label, ctx) => {
+  add: async ({ label }, ctx) => {
     if (exclusivePair(label)) return false;      // voluntary refusal
     return confirmDialog(`Add ${label}?`);       // cancel resolves false
   },
-  remove: async (item, ctx) => confirmDialog(`Remove ${item.label}?`),
-  clear: async (ctx) => confirmDialog("Clear all?"),
 }
 ```
+
+Removal and clearing are synchronous mutations. For an asynchronous dialog,
+the application owns the intermediate state: cancel the first attempt, open
+the dialog, then retry the same mutation once confirmed. Exact option identity
+makes the removal retry unambiguous:
+
+```js
+const approvedRemovals = new WeakSet();
+source.addEventListener("combobox:beforeremove", (event) => {
+  const option = event.detail.item.option;
+  if (!option || approvedRemovals.has(option)) return;
+  event.preventDefault();
+  void confirmDialog(`Remove ${event.detail.item.label}?`).then((ok) => {
+    if (!ok) return;
+    approvedRemovals.add(option);
+    combo.remove(option);          // synchronous commit
+    approvedRemovals.delete(option);
+  });
+});
+
+let clearApproved = false;
+source.addEventListener("combobox:beforeclear", (event) => {
+  if (clearApproved) return;
+  event.preventDefault();
+  void confirmDialog("Clear all?").then((ok) => {
+    if (!ok) return;
+    clearApproved = true;
+    combo.clear();                 // synchronous commit
+    clearApproved = false;
+  });
+});
+```
+
+When the trigger is application-owned (for example an external **Clear all**
+button), the even simpler form is `if (await confirmDialog("Clear all?")) combo.clear()`.
 
 ### Scope: creation is guarded, selecting an existing option is not
 
 `guards.add` runs **only for a brand-new item** — an existing native or
-transient match is selected before any guard runs (`#createItem`). The
-exclusive-pair rule above blocks *creating* `ms.x`, but picking an existing
-`ms.x` from the list still bypasses it.
+transient match is selected before any guard runs. The exclusive-pair rule
+above blocks *creating* `ms.x`, but picking an existing `ms.x` from the list
+still bypasses it.
 
 For a rule that must block **every** addition, use the synchronous
 `combobox:beforeselect` event, which fires on the native source before any
@@ -286,18 +321,18 @@ source.addEventListener("combobox:beforeselect", (event) => {
 });
 ```
 
-A rule that needs an **async confirmation covering selection too** has no
-single turnkey guard today: combine a synchronous `beforeselect` rule with the
-async `guards.*` confirmations, or design an explicit per-selection guard
-contract. A user cancelling a confirmation dialog must resolve `false`, never
-reject.
+A rule that needs an **async confirmation covering selection too** follows the
+same application-owned veto-and-retry shape as removal: cancel the first
+`beforeselect`, confirm, then retry `select()`. A user cancelling a confirmation
+dialog must resolve `false`, never reject.
 
 Requirements:
 
-- `false` refuses and mutates nothing;
+- `false` refuses creation and mutates nothing;
 - a rejected promise is an application error surfaced as `combobox:guarderror`, never silently treated as `false`;
-- `before*` events stay synchronous and fire only after the guard passes;
-- tokenized/pasted batches apply guards per token, in order.
+- `before*` events stay synchronous and cancellation-only;
+- tokenized/pasted batches apply `guards.add` per token, in order;
+- removal and clearing commit synchronously once application confirmation allows them.
 
 ### Fallback
 
@@ -307,7 +342,7 @@ and the same `combobox:beforeselect` gate on selection.
 
 ### Tests
 
-- guard semantics (`add`, `remove`, `clear`, rejections → `combobox:guarderror`): `test/browser/guards.spec.js`;
+- creation guard semantics and application-owned remove/clear confirmations: `test/browser/guards.spec.js`;
 - fallback create/guard parity: `test/browser/fallback.spec.js`.
 
 ## UC9 — Explicit selection order

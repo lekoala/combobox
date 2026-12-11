@@ -264,13 +264,14 @@
       </section>
 
       <section class="demo-card">
-        <h2>11. Async guards (confirm add/remove/clear)</h2>
+        <h2>11. Creation guard + application confirmations</h2>
         <p class="demo-note">
-          <code>guards</code> may be sync or async. <code>false</code> is a voluntary
+          <code>guards.add</code> may be sync or async. <code>false</code> is a voluntary
           refusal and mutates nothing; a rejected promise is an application error
-          surfaced as <code>combobox:guarderror</code>. A cancelled confirmation
-          resolves <code>false</code>, it does not reject. This widget also shows
-          separators + <code>create-on-blur</code>.
+          surfaced as <code>combobox:guarderror</code>. Removal and clearing are
+          synchronous mutations: this demo confirms them in application code,
+          then retries the mutation. It also shows separators +
+          <code>create-on-blur</code>.
         </p>
 
         <label for="emails">Emails</label>
@@ -281,7 +282,7 @@
             <option value="ceo@x.dev">ceo@x.dev</option>
           </select>
         </combo-box>
-        <button type="button" id="clear-emails">Clear all (guarded)</button>
+        <button type="button" id="clear-emails">Clear all (confirmed)</button>
         <output id="guard-status" class="demo-events">Waiting for actions…</output>
       </section>
 
@@ -482,7 +483,7 @@
           option inside: rows render with <code>aria-disabled</code> and cannot
           be selected. A server-rendered selection inside it stays as a locked
           chip — no remove button, <code>clear()</code> spares it, and
-          <code>remove()</code> resolves <code>false</code>. Enabling the group
+          <code>remove()</code> returns <code>false</code>. Enabling the group
           and calling <code>.combobox.refresh()</code> unlocks it at runtime.
         </p>
         <p class="demo-note">
@@ -667,7 +668,7 @@
         teams.source.addEventListener("change", updateClear, { signal });
         button.addEventListener("click", async () => {
           teams.input.focus();
-          if (await teams.clear()) teams.hide();
+          if (teams.clear()) teams.hide();
         });
       });
 
@@ -777,12 +778,6 @@
             }
             return confirmDialog(`Add ${label}?`);
           },
-          remove({ item }) {
-            return confirmDialog(`Remove ${item.label}?`);
-          },
-          clear() {
-            return confirmDialog("Remove all emails?");
-          },
         },
       });
 
@@ -842,8 +837,31 @@
         });
 
         const emailWidget = await document.getElementById("email-widget").whenReady();
+        const approvedEmailRemovals = new WeakSet();
+        document.getElementById("emails").addEventListener("combobox:beforeremove", (event) => {
+          const option = event.detail.item.option;
+          if (!option || approvedEmailRemovals.has(option)) return;
+          event.preventDefault();
+          setTimeout(() => {
+            if (!window.confirm(`Remove ${event.detail.item.label}?`)) return;
+            approvedEmailRemovals.add(option);
+            emailWidget.remove(option);
+            approvedEmailRemovals.delete(option);
+          }, 0);
+        });
+        let emailClearApproved = false;
+        document.getElementById("emails").addEventListener("combobox:beforeclear", (event) => {
+          if (emailClearApproved) return;
+          event.preventDefault();
+          setTimeout(() => {
+            if (!window.confirm("Remove all emails?")) return;
+            emailClearApproved = true;
+            emailWidget.clear();
+            emailClearApproved = false;
+          }, 0);
+        });
         document.getElementById("clear-emails").addEventListener("click", () => {
-          void emailWidget.clear();
+          emailWidget.clear();
         });
 
         const fruitWidget = await document.getElementById("fruit-widget").whenReady();
@@ -856,12 +874,12 @@
         const plansWidget = await document.getElementById("plans-widget").whenReady();
         const plansStatus = document.getElementById("plans-status");
         document.getElementById("clear-plans").addEventListener("click", async () => {
-          await plansWidget.clear();
+          plansWidget.clear();
           plansStatus.textContent =
             `clear() → remaining: ${plansWidget.getSelectedValues().join(", ") || "none"}`;
         });
         document.getElementById("remove-starter").addEventListener("click", async () => {
-          plansStatus.textContent = `remove("starter") → ${await plansWidget.remove("starter")}`;
+          plansStatus.textContent = `remove("starter") → ${plansWidget.remove("starter")}`;
         });
         document.getElementById("toggle-plans-group").addEventListener("click", () => {
           const group = document

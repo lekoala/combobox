@@ -8,13 +8,16 @@ The changelog highlights user-facing changes rather than listing every build, de
 
 ### Changed
 
-- The public mutation contract is now explicit and smaller: `before*` events are cancellation-only decision points (except the documented cancelled-`beforefilter` filtering handoff), asynchronous guards/creation prepare data or authorization rather than keeping a suspended local mutation, and the local native commit is synchronous once preparation settles.
-- Creation is single-flight. A repeated Enter/Tab/blur/Add intent while creation is pending is ignored instead of queued, and the interaction input is temporarily `readonly` while creation or a token batch is in flight.
+- The public mutation contract is now explicit and smaller: `before*` events are cancellation-only decision points (except the documented cancelled-`beforefilter` filtering handoff), asynchronous creation preparation prepares data or authorization rather than keeping a suspended local mutation, and the local native commit is synchronous once preparation settles.
+- Creation is single-flight. A repeated Enter/Tab/blur/Add intent while creation is pending is ignored instead of queued. Fully local creation and separator tokenization commit synchronously; the interaction input is temporarily `readonly` only while an actual asynchronous guard/create preparation is in flight.
+- Picker visibility, query cleanup, active-row restoration and creation-input cleanup belonging to a mutation are final before its native `input`/`change` notifications.
 - `addOption()` is now a synchronous public catalogue mutation that projects immediately; direct DOM catalogue or selection mutations still require `sync()`/`refresh()`.
 
 ### Removed
 
 - **Breaking:** `observeSource` was removed. Call `sync()` after direct catalogue/programmatic selection mutations and `refresh()` after source naming or state changes.
+- **Breaking:** `guards.remove` and `guards.clear` were removed. Applications own confirmation workflows, then call the synchronous mutation.
+- **Breaking:** `remove()` and `clear()` now return `boolean` synchronously instead of `Promise<boolean>`.
 
 ### Added
 
@@ -36,7 +39,7 @@ The changelog highlights user-facing changes rather than listing every build, de
 ### Documentation
 
 - The main demo shows application-authored picker actions above and below the suggestions, including a Clear all teams button, and a CSS layout with selection badges below the search field.
-- Documented the three separate states (`source.value`, `input.value`, `query`), the independent `loading`/`creating` flags, and the merged `busy` view.
+- Documented the three separate states (`source.value`, `input.value`, `query`), the independent `loading`/`creating` flags, the merged `busy` view, application-owned remove/clear confirmations, and the internal asynchronous-state inventory.
 
 ### Internal
 

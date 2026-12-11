@@ -376,8 +376,8 @@ box.configure({
   },
 
   guards: {
-    async remove(item) {
-      return confirm(`Remove ${item.label}?`);
+    async add({ label }) {
+      return confirmDialog(`Add ${label}?`);
     },
   },
 
@@ -533,7 +533,7 @@ The main demo covers:
 * remote loading;
 * custom renderers;
 * selection order;
-* guards;
+* creation guard and application-owned confirmations;
 * separators;
 * maximum items/results;
 * RTL;
