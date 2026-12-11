@@ -212,32 +212,41 @@ test("a modal dialog defaults to viewport; document stays an explicit override",
   expect(state.overridden.position).toBe("absolute");
 });
 
-test("the space is frozen per opening: a change while open applies to the next opening", async ({ page }) => {
+test("options are a construction-time snapshot", async ({ page }) => {
   await setup(page, POSITION);
   test.skip(!(await modernSupported(page)), MODERN);
 
   const state = await page.evaluate(async () => {
-    document.getElementById("flow").scrollIntoView({ block: "center" });
-    await new Promise((resolve) => requestAnimationFrame(() => resolve()));
-    await new Promise((resolve) => requestAnimationFrame(() => resolve()));
     const combo = Combobox.getOrCreateInstance(document.getElementById("flow"));
     combo.show();
     const before = combo.popover.style.position;
-    // Mutate mid-opening: the open picker must not drift.
-    combo.options.coordinateSpace = "document";
-    await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+    try {
+      combo.options.coordinateSpace = "document";
+    } catch {
+      // Strict-mode TypeError or a silent non-strict refusal are both closed.
+    }
     await new Promise((resolve) => requestAnimationFrame(() => resolve()));
     const during = combo.popover.style.position;
     combo.hide();
     combo.show();
     const next = combo.popover.style.position;
     combo.hide();
-    return { before, during, next };
+    return {
+      before,
+      during,
+      next,
+      frozen: Object.isFrozen(combo.options),
+      coordinateSpace: combo.options.coordinateSpace,
+    };
   });
 
-  expect(state.before).toBe("fixed");
-  expect(state.during).toBe("fixed");
-  expect(state.next).toBe("absolute");
+  expect(state).toEqual({
+    before: "fixed",
+    during: "fixed",
+    next: "fixed",
+    frozen: true,
+    coordinateSpace: "viewport",
+  });
 });
 
 test("the popover width follows the custom anchor under the default space", async ({ page }) => {

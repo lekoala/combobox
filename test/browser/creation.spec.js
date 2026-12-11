@@ -543,17 +543,10 @@ test.describe("Creation resolution and idempotency", () => {
         select.addEventListener(type, () => events.push(type));
       }
       let creates = 0;
-      let guardCalls = 0;
       const combo = Combobox.getOrCreateInstance(select, {
         create: () => {
           creates++;
           return { value: "new", label: "New" };
-        },
-        guards: {
-          add: () => {
-            guardCalls++;
-            return true;
-          },
         },
         maxItems: 2,
       });
@@ -566,7 +559,6 @@ test.describe("Creation resolution and idempotency", () => {
       return {
         events,
         creates,
-        guardCalls,
         inputValue: input.value,
         selected: Array.from(select.selectedOptions, (o) => o.value),
         options: Array.from(select.options, (o) => o.value),
@@ -576,7 +568,6 @@ test.describe("Creation resolution and idempotency", () => {
     expect(state).toEqual({
       events: [],
       creates: 0,
-      guardCalls: 0,
       inputValue: "",
       selected: ["a", "b"],
       options: ["a", "b"],
@@ -760,9 +751,8 @@ test.describe("Creation vetoes", () => {
       document.body.append(form);
       const select = form.querySelector("select");
       const combo = Combobox.getOrCreateInstance(select, {
-        create: true,
+        create: () => null,
         createOnBlur: true,
-        guards: { add: () => false },
       });
       combo.input.value = "keepme";
       combo.input.focus();
@@ -885,14 +875,14 @@ test.describe("Async creation intent validity", () => {
     ["fallback", false],
     ["fallback", true],
   ]) {
-    for (const phase of ["guard", "create"]) {
+    for (const phase of ["create"]) {
       for (const change of ["edit", "selection", "readonly", "disabled", "fieldset", "dispose"]) {
         test(`${mode} ${multiple ? "multiple" : "single"}: ${change} supersedes pending ${phase}`, async ({
           page,
         }) => {
           if (mode === "enhanced") test.skip(!(await modernSupported(page)), "Popover support required");
           const state = await page.evaluate(
-            async ({ mode, multiple, phase, change }) => {
+            async ({ mode, multiple, change }) => {
               const fieldset = document.createElement("fieldset");
               fieldset.innerHTML =
                 '<select name="choice"><option value="old" selected>Old</option><option value="beta">Beta</option></select>';
@@ -910,21 +900,10 @@ test.describe("Async creation intent validity", () => {
               let creates = 0;
               const combo = new Combobox(source, {
                 ...(mode === "fallback" ? { mode } : {}),
-                guards: {
-                  add: async () => {
-                    if (phase === "guard") {
-                      started();
-                      await gate;
-                    }
-                    return true;
-                  },
-                },
                 create: async (label) => {
                   creates++;
-                  if (phase === "create") {
-                    started();
-                    await gate;
-                  }
+                  started();
+                  await gate;
                   return { value: label, label };
                 },
               });
@@ -965,7 +944,7 @@ test.describe("Async creation intent validity", () => {
           );
           expect(state.after).toBe(state.text);
           expect(state.events).toEqual([]);
-          expect(state.creates).toBe(phase === "guard" ? 0 : 1);
+          expect(state.creates).toBe(1);
           expect(state.values).toEqual(
             change.includes("selection") ? (multiple ? ["old", "beta"] : ["beta"]) : ["old"],
           );

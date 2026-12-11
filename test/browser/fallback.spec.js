@@ -121,7 +121,7 @@ test.describe("Declarative fallback and creation parity", () => {
     expect(state.popoverCount).toBe(0);
   });
 
-  test("fallback create runs guards.add, beforecreate and createerror like the enhanced picker", async ({
+  test("fallback create supports refusal, beforecreate, createerror and success like the enhanced picker", async ({
     page,
   }) => {
     await setup(page, ELEMENTS_HTML);
@@ -141,34 +141,32 @@ test.describe("Declarative fallback and creation parity", () => {
         await new Promise((resolve) => setTimeout(resolve, 30));
       };
 
-      // guards.add false refuses silently.
+      // A falsy create result refuses silently.
       const refused = make();
       Combobox.getOrCreateInstance(refused, {
         mode: "fallback",
-        create: true,
-        guards: { add: () => false },
+        create: () => null,
       });
       await add(refused, "plum");
       const refusedState = { hasPlum: Array.from(refused.options, (o) => o.value).includes("plum") };
 
-      // guards.add rejection surfaces guarderror, zero unhandled rejections.
+      // Create rejection surfaces createerror with zero unhandled rejections.
       const rejected = make();
-      const guardErrors = [];
+      const createErrors = [];
       const unhandled = [];
       window.addEventListener("unhandledrejection", (event) =>
         unhandled.push(event.reason?.message ?? String(event.reason)),
       );
-      rejected.addEventListener("combobox:guarderror", (event) =>
-        guardErrors.push({ guard: event.detail.guard, message: event.detail.error.message }),
+      rejected.addEventListener("combobox:createerror", (event) =>
+        createErrors.push(event.detail.error.message),
       );
       Combobox.getOrCreateInstance(rejected, {
         mode: "fallback",
-        create: true,
-        guards: { add: async () => Promise.reject(new Error("app boom")) },
+        create: async () => Promise.reject(new Error("app boom")),
       });
       await add(rejected, "plum");
       const rejectedState = {
-        guardErrors,
+        createErrors,
         unhandled,
         hasPlum: Array.from(rejected.options, (o) => o.value).includes("plum"),
       };
@@ -197,30 +195,12 @@ test.describe("Declarative fallback and creation parity", () => {
         inputName: success.nextElementSibling.querySelector(".cb-fallback-input").getAttribute("name"),
       };
 
-      // create rejection -> createerror, nothing added.
-      const errored = make();
-      const createErrors = [];
-      errored.addEventListener("combobox:createerror", (event) =>
-        createErrors.push(event.detail.error.message),
-      );
-      Combobox.getOrCreateInstance(errored, {
-        mode: "fallback",
-        create: async () => {
-          throw new Error("boom");
-        },
-      });
-      await add(errored, "plum");
-      const erroredState = {
-        createErrors,
-        hasPlum: Array.from(errored.options, (o) => o.value).includes("plum"),
-      };
-
-      return { refusedState, rejectedState, blockedState, successState, erroredState };
+      return { refusedState, rejectedState, blockedState, successState };
     });
 
     expect(state.refusedState).toEqual({ hasPlum: false });
     expect(state.rejectedState).toEqual({
-      guardErrors: [{ guard: "add", message: "app boom" }],
+      createErrors: ["app boom"],
       unhandled: [],
       hasPlum: false,
     });
@@ -229,7 +209,6 @@ test.describe("Declarative fallback and creation parity", () => {
     expect(state.successState.selected).toContain("plum");
     expect(state.successState.hasPlum).toBe(true);
     expect(state.successState.inputName).toBeNull();
-    expect(state.erroredState).toEqual({ createErrors: ["boom"], hasPlum: false });
   });
 
   test("fallback create matches an existing native option by label before creating", async ({ page }) => {
@@ -242,18 +221,11 @@ test.describe("Declarative fallback and creation parity", () => {
       document.body.append(select);
 
       const creates = [];
-      const guards = [];
       const inputEvents = [];
       select.addEventListener("combobox:create", (event) => creates.push(event.detail.item.value));
       Combobox.getOrCreateInstance(select, {
         mode: "fallback",
         create: true,
-        guards: {
-          add: (payload) => {
-            guards.push(payload.label);
-            return true;
-          },
-        },
       });
       select.addEventListener("input", () => inputEvents.push("input"));
       select.addEventListener("change", () => inputEvents.push("change"));
@@ -265,7 +237,6 @@ test.describe("Declarative fallback and creation parity", () => {
 
       return {
         creates,
-        guards,
         inputEvents,
         selected: Array.from(select.selectedOptions, (o) => o.value),
         values: Array.from(select.options, (o) => o.value),
@@ -277,7 +248,6 @@ test.describe("Declarative fallback and creation parity", () => {
     // of materializing a duplicate value="Belgium" — the same value-or-label
     // match the enhanced picker runs.
     expect(state.creates).toEqual([]);
-    expect(state.guards).toEqual([]);
     expect(state.inputEvents).toEqual(["input", "change"]);
     expect(state.selected).toEqual(["be"]);
     expect(state.values).toEqual(["be"]);
@@ -296,18 +266,11 @@ test.describe("Declarative fallback and creation parity", () => {
       document.body.append(select);
 
       let creates = 0;
-      let guards = 0;
       Combobox.getOrCreateInstance(select, {
         mode: "fallback",
         create: () => {
           creates++;
           return { value: "created", label: "Created" };
-        },
-        guards: {
-          add: () => {
-            guards++;
-            return true;
-          },
         },
       });
 
@@ -343,14 +306,13 @@ test.describe("Declarative fallback and creation parity", () => {
           inputCleared: input.value === "",
         },
         creates,
-        guards,
         options: Array.from(select.options, (o) => o.value),
       };
     });
 
     // Selecting an existing match goes through the shared selection commit:
     // one native event pair plus combobox:select, aria-invalid cleared, no
-    // creation, no guard.
+    // creation.
     expect(state.selected).toEqual({
       events: ["input", "change", "combobox:select"],
       ariaInvalid: null,
@@ -364,13 +326,10 @@ test.describe("Declarative fallback and creation parity", () => {
       inputCleared: true,
     });
     expect(state.creates).toBe(0);
-    expect(state.guards).toBe(0);
     expect(state.options).toEqual(["be"]);
   });
 
-  test("fallback create/createFilter/guards receive the real Add input on their context", async ({
-    page,
-  }) => {
+  test("fallback create/createFilter receive the real Add input on their context", async ({ page }) => {
     await setup(page, ELEMENTS_HTML);
 
     const state = await page.evaluate(async () => {
@@ -379,73 +338,59 @@ test.describe("Declarative fallback and creation parity", () => {
       select.innerHTML = `<option value="1">One</option>`;
       document.body.append(select);
 
-      const combo = Combobox.getOrCreateInstance(select, {
-        mode: "fallback",
-        create: (_label, _ctx) => {
-          return { value: "placeholder", label: "placeholder" };
-        },
-        createFilter: () => true,
-        guards: { add: () => true },
-      });
-      const input = select.nextElementSibling.querySelector(".cb-fallback-input");
-
+      let input;
       const observed = {};
-      combo.options.create = (label, ctx) => {
-        observed.create = { isInput: ctx.input instanceof HTMLInputElement, same: ctx.input === input };
-        return { value: label, label };
-      };
-      combo.options.createFilter = (_value, ctx) => {
-        observed.createFilter = { isInput: ctx.input instanceof HTMLInputElement, same: ctx.input === input };
-        return true;
-      };
-      combo.options.guards = {
-        add: (_payload, ctx) => {
-          observed.guard = { isInput: ctx.input instanceof HTMLInputElement, same: ctx.input === input };
+      Combobox.getOrCreateInstance(select, {
+        mode: "fallback",
+        create: (label, ctx) => {
+          observed.create = {
+            isInput: ctx.input instanceof HTMLInputElement,
+            same: ctx.input === input,
+            fallback: ctx.fallback === true,
+          };
+          return { value: label, label };
+        },
+        createFilter: (_value, ctx) => {
+          observed.createFilter = {
+            isInput: ctx.input instanceof HTMLInputElement,
+            same: ctx.input === input,
+          };
           return true;
         },
-      };
+      });
+      input = select.nextElementSibling.querySelector(".cb-fallback-input");
 
       input.value = "plum";
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
       await new Promise((resolve) => setTimeout(resolve, 30));
-
-      // The create callback also flags the fallback mode for applications.
-      return { observed, fallbackFlag: Object.keys(observed).every((key) => observed[key] !== undefined) };
+      return { observed };
     });
 
-    // The guards/createFilter contract promises an HTMLInputElement; the fallback
-    // path must hand them the live Add control, never a null input.
-    expect(state.observed.create).toEqual({ isInput: true, same: true });
+    expect(state.observed.create).toEqual({ isInput: true, same: true, fallback: true });
     expect(state.observed.createFilter).toEqual({ isInput: true, same: true });
-    expect(state.observed.guard).toEqual({ isInput: true, same: true });
   });
 
-  test("fallback guards/createFilter receive the Add input on a refused create too", async ({ page }) => {
+  test("fallback create/createFilter receive the Add input on a refused create too", async ({ page }) => {
     await setup(page, ELEMENTS_HTML);
 
     const state = await page.evaluate(async () => {
       const select = document.createElement("select");
       select.multiple = true;
       document.body.append(select);
-      const combo = Combobox.getOrCreateInstance(select, {
+      let input;
+      const observed = { createFilter: null, create: null };
+      Combobox.getOrCreateInstance(select, {
         mode: "fallback",
-        create: true,
-        createFilter: () => true,
-        guards: { add: () => false },
-      });
-      const input = select.nextElementSibling.querySelector(".cb-fallback-input");
-
-      const observed = { createFilter: null, guard: null };
-      combo.options.createFilter = (_value, ctx) => {
-        observed.createFilter = ctx.input === input;
-        return true;
-      };
-      combo.options.guards = {
-        add: (_payload, ctx) => {
-          observed.guard = ctx.input === input;
-          return false;
+        create: (_label, ctx) => {
+          observed.create = ctx.input === input;
+          return null;
         },
-      };
+        createFilter: (_value, ctx) => {
+          observed.createFilter = ctx.input === input;
+          return true;
+        },
+      });
+      input = select.nextElementSibling.querySelector(".cb-fallback-input");
 
       input.value = "plum";
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
@@ -454,12 +399,11 @@ test.describe("Declarative fallback and creation parity", () => {
       return {
         observed,
         hasPlum: Array.from(select.options, (o) => o.value).includes("plum"),
-        // A refusal leaves the typed text editable rather than clearing it.
         inputKept: input.value === "plum",
       };
     });
 
-    expect(state.observed).toEqual({ createFilter: true, guard: true });
+    expect(state.observed).toEqual({ createFilter: true, create: true });
     expect(state.hasPlum).toBe(false);
     expect(state.inputKept).toBe(true);
   });
@@ -663,7 +607,7 @@ test.describe("Fallback Add control state", () => {
     expect(state).toEqual({ calls: 1, values: ["new"] });
   });
 
-  test("the add guard receives the fallback Add input", async ({ page }) => {
+  test("the create callback receives the fallback Add input", async ({ page }) => {
     const state = await page.evaluate(async () => {
       const source = document.createElement("select");
       source.multiple = true;
@@ -671,9 +615,9 @@ test.describe("Fallback Add control state", () => {
       const inputs = [];
       const combo = new Combobox(source, {
         mode: "fallback",
-        create: true,
-        guards: {
-          add: (_payload, context) => inputs.push(context.input),
+        create: (label, context) => {
+          inputs.push(context.input);
+          return { value: label, label };
         },
       });
       const input = combo.fallbackControl.querySelector("input");

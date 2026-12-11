@@ -8,13 +8,16 @@ The changelog highlights user-facing changes rather than listing every build, de
 
 ### Changed
 
-- The public mutation contract is now explicit and smaller: `before*` events are cancellation-only decision points (except the documented cancelled-`beforefilter` filtering handoff), asynchronous creation preparation prepares data or authorization rather than keeping a suspended local mutation, and the local native commit is synchronous once preparation settles.
-- Creation is single-flight. A repeated Enter/Tab/blur/Add intent while creation is pending is ignored instead of queued. Fully local creation and separator tokenization commit synchronously; the interaction input is temporarily `readonly` only while an actual asynchronous guard/create preparation is in flight.
+- The public mutation contract is now explicit and smaller: `before*` events are cancellation-only decision points (except the documented cancelled-`beforefilter` filtering handoff), asynchronous creation preparation prepares data, confirmation or authorization rather than keeping a suspended local mutation, and the local native commit is synchronous once preparation settles.
+- Creation is single-flight. A repeated Enter/Tab/blur/Add intent while creation is pending is ignored instead of queued. Fully local creation and separator tokenization commit synchronously; the interaction input is temporarily `readonly` only while an actual asynchronous `create()` preparation is in flight.
 - Picker visibility, query cleanup, active-row restoration and creation-input cleanup belonging to a mutation are final before its native `input`/`change` notifications.
 - `addOption()` is now a synchronous public catalogue mutation that projects immediately; direct DOM catalogue or selection mutations still require `sync()`/`refresh()`.
+- Engine options and the instance structure are construction-owned and frozen. Reconfiguration uses `<combo-box>.configure()` (a rebuild) or a replacement imperative instance. `filteredItems`/`results` are frozen arrays and `selectionOrder` returns a copy.
+- Local selection and creation now project the list once per commit instead of twice.
 
 ### Removed
 
+- **Breaking:** `guards.add` and `combobox:guarderror` were removed. `create()` now owns asynchronous preparation, including confirmation: a falsy result refuses creation, `true` uses the default item, and rejections emit `combobox:createerror`.
 - **Breaking:** `observeSource` was removed. Call `sync()` after direct catalogue/programmatic selection mutations and `refresh()` after source naming or state changes.
 - **Breaking:** `guards.remove` and `guards.clear` were removed. Applications own confirmation workflows, then call the synchronous mutation.
 - **Breaking:** `remove()` and `clear()` now return `boolean` synchronously instead of `Promise<boolean>`.
@@ -33,7 +36,7 @@ The changelog highlights user-facing changes rather than listing every build, de
 - A nested application `change` listener is no longer suppressed together with the engine-generated change event.
 - A public mutation started from a token notification now ends that token batch's authority instead of letting the stale batch create or select the remaining tokens.
 - Created options are materialized only after `combobox:beforeselect` authorizes the selection, so vetoing creation exposes no transient catalogue entry even inside the gate.
-- An already-selected separator token no longer consumes the trailing incomplete draft, and an error while resuming an asynchronous token no longer blocks later batches.
+- An already-selected separator token is consumed even at `maxItems`, no longer consumes the trailing incomplete draft, and an error while resuming an asynchronous token no longer blocks later batches.
 - Asynchronous creation releases its `readonly` input lock before validation, commit and native notifications, and a creation callback that disposes the instance can no longer relock the restored input.
 - Blur-driven creation now closes the picker and updates `aria-expanded` before native notifications, and toggle removal respects a pending form reset.
 - The `en` locale reuses the immutable engine catalog, restoring `Loading…` and the canonical curly quotes after any other locale import.
@@ -50,6 +53,7 @@ The changelog highlights user-facing changes rather than listing every build, de
 - Consolidated native option conversion and grouped insertion in `src/source.js`, with a per-rebuild group cache that removes repeated child scans for grouped options.
 - Internal engine and `<combo-box>` state is private (`#`) and exposed through read-only getters. `combobox.abortController` is no longer exposed: use `combobox.disposed` for lifecycle status and the read-only `combobox.signal` for cancellable work.
 - `<combo-box>` rebuilds restore the remembered selection order through an internal, declaration-stripped seam.
+- Internal-only typedefs are stripped from published declarations, the generated-artifact drift gate fingerprints files before/after regeneration without reading Git, and redundant creation/token continuation state was removed.
 
 ## [0.8.3] - 2026-11-27
 

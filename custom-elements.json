@@ -151,9 +151,6 @@
               "name": "combobox:createerror"
             },
             {
-              "name": "combobox:guarderror"
-            },
-            {
               "name": "combobox:load"
             },
             {

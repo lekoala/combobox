@@ -75,8 +75,8 @@ The engine never keeps a shadow value. `select()`/`remove()`/`clear()` and
 creation write native state and then dispatch native events; `input+datalist`
 and `<select multiple>` keep their own value models.
 
-Asynchronous work is **preparation**, not a suspended mutation: `guards.add`
-or `create()` may await business data/authorization, but the local native
+Asynchronous work is **preparation**, not a suspended mutation: `create()`
+may await business data, confirmation or authorization, but the local native
 mutation is decided and applied synchronously once preparation finishes. Fully
 local creation and separator tokenization commit synchronously; no Promise is
 manufactured and no input lock appears. When an actual Promise prepares a
@@ -109,20 +109,24 @@ field protects one narrow authority or interaction transition:
 |---|---|---|---|
 | `#creationActive` | creation single-flight | entered by `#serializeCreation`, released before a synchronous result or when the asynchronous operation (preparation plus synchronous commit) settles | retained: per-creation serialization is still required |
 | `#tokenBatchActive` | one sequential token batch and recursion suppression | entered by `#processTokens`, released when the batch finishes | retained: a batch spans several per-token notifications, so it is not the same lifetime as `#creationActive` |
-| `#creationInputLocked` | readonly projection during actual async preparation | locked when the first guard/create Promise appears, unlocked when preparation ends and before validation/commit | replaces the former counter; synchronous local creation/tokenization never locks |
-| `#creating` | async `create()` callback in flight | set only for a Promise-returning `create()` and cleared on settle | rendering/busy projection, not mutation authority |
+| `#creating` | async `create()` callback in flight | set only for a Promise-returning `create()` and cleared on settle | rendering/busy projection plus the readonly input projection, not mutation authority |
 | `#loading`, `#loadController`, `#nextCursor` | remote request state, cancellation and pagination | owned by search/load; aborted or ignored when superseded | unchanged: asynchronous data is preparation, never a suspended value mutation |
 | `#editEpoch` | typed-input intent | incremented by user edits and reset invalidation | retained for stale creation/token detection; equality/inequality checks only |
 | `#commitEpoch` | native value authority | produced by each mutation commit and reset invalidation | retained; exact-epoch ownership checks only, never arithmetic across epochs |
 | `#searchEpoch`, `#closeEpoch` | picker query/open intent | written by search/show/hide and close interactions | retained because picker visibility and value commits are different authorities |
 | `#resetPending` | native form-reset timing window | set from reset notification until native state is re-read | retained because the browser applies reset state asynchronously |
-| `#suppressReopen` | blur/create interaction transition | captured for one blur-driven creation path | retained as narrow interaction state, not concurrency machinery |
+| `#suppressFocusOpen` | synchronous focus redirection after chip removal | set and cleared inside one `focus()` call | split from blur creation; blur state is now operation-scoped |
 | `#suppressInputEvent`, `#sourceChangeEvents` | projection/native echo suppression | synchronous commit/projection paths only | retained as reentrant-write guards, not asynchronous authority |
 
 Derived state (`visibleItems`, chips, `busy`) is recomputed from these
-authorities. The former remove/clear guard continuations and the interaction
-lock counter are gone: removal and clearing commit synchronously, and the lock
-exists only while an actual asynchronous creation preparation is in flight.
+authorities. The former guard continuations, interaction lock counter,
+`#creationInputLocked`, `#ownsInput`, `#boundLabels` and mutable separator
+cache are gone. Teardown attribute snapshots live in the single `#original`
+restoration record because they share its owner and lifetime. Removal and
+clearing commit synchronously; creation locks the input only while an actual
+asynchronous `create()` preparation is in flight.
+Resolved options are a frozen construction-time snapshot, so no runtime cache
+has to compensate for configuration mutation.
 
 A **form reset is a selection-authority change**. An effective reset invalidates
 pending search and creation even when the restored selection is identical; a
@@ -235,7 +239,6 @@ The declarative contract splits structure from configuration: the native source 
 | callback | ❌ | ✅ |
 | async loader | ❌ | ✅ |
 | renderer | ❌ | ✅ |
-| guards | ❌ | ✅ |
 | score/sort/filter functions | ❌ | ✅ |
 | structured objects | generally ❌ | ✅ |
 
@@ -255,7 +258,7 @@ Fallback: without JS or on unsupported browsers the browser sees an unknown elem
 | Name, form owner, native values | Preserved |
 | Typed query / temporary text | Abandoned |
 | Transient results and remote load | Invalidated |
-| Pending creation / guard | Invalidated |
+| Pending creation | Invalidated |
 | Open picker, active row, chip focus | Abandoned |
 
 A failed rebuild (for example an `input[list]` whose `<datalist>` no longer resolves) leaves the element inert but native: `box.combobox` is `null`, no `combobox:ready` is emitted, the error is not swallowed, and a later successful `upgrade()` recovers the element. `whenReady()` stays pending until that successful upgrade; only the public `dispose()` rejects it.
@@ -281,7 +284,7 @@ Supported mutations:
 
 A synchronous DOM move preserves the engine by deferring teardown to a microtask. A durable removal disposes it; a later reinsertion builds a new instance. This differs deliberately from Date-picker's "disconnect = destroy" rule.
 
-A **form reset is a selection-authority change**. An effective reset invalidates any pending search or creation, even when the resulting native selection is identical to the current one (for example restoring an option that was already selected). A reset cancelled by `preventDefault()` invalidates nothing. No asynchronous continuation may commit or reopen the picker between the reset event and the native state re-read. A disposed instance emits no event at all: lifecycle and error events (`select`, `create`, `createerror`, `remove`, `clear`, `reorder`, `guarderror`, `loaderror`) belong to a live engine, including when a native `input`/`change` handler disposes it.
+A **form reset is a selection-authority change**. An effective reset invalidates any pending search or creation, even when the resulting native selection is identical to the current one (for example restoring an option that was already selected). A reset cancelled by `preventDefault()` invalidates nothing. No asynchronous continuation may commit or reopen the picker between the reset event and the native state re-read. A disposed instance emits no event at all: lifecycle and error events (`select`, `create`, `createerror`, `remove`, `clear`, `reorder`, `loaderror`) belong to a live engine, including when a native `input`/`change` handler disposes it.
 
 
 ## 4. Popover and positioning
@@ -324,9 +327,9 @@ explicit optimization for layouts where the reference is known to move with
 root-page scrolling. No layout inference is performed. See the
 [`@lekoala/floating` coordinate-space docs](https://github.com/lekoala/floating#coordinate-space).
 
-The value is read once per opening, in `show()`, and `style.position` is
-coupled to it (`fixed`/`absolute`); it stays frozen for that opening and a
-change while open applies to the next opening:
+The value belongs to the frozen construction-time configuration snapshot. It
+is read when the picker opens, `style.position` is coupled to it
+(`fixed`/`absolute`), and it stays frozen for that opening:
 
 ```text
 viewport (default) -> position: fixed
@@ -359,6 +362,8 @@ render
 ```
 
 If `beforefilter` is cancelled, the application owns filtering. It can asynchronously obtain data, call `setResults()`, then call `applyFilter()` without recursively firing `beforefilter`.
+
+A value commit is not itself a search. It projects its final native state exactly once before native value notifications. When that projection also emits the post-selection `beforefilter`/`filter` pair, cancellation still transfers result ownership to the application (no implicit `clearResults()`, no `filter` notification, no opening side effect), but it cannot make the committed state stale: the one mutation-owned projection still happens.
 
 Mirror Open UI-like future states today with `data-filtered` on native options. When interoperable native primitives ship, the adapter boundary can delegate more work to the platform without changing the public model.
 
@@ -424,20 +429,31 @@ Do not fire native value events when a user chooses the already-current value.
 
 ### Async confirmation caveat
 
-DOM event cancellation is synchronous. Only brand-new creation has an explicit asynchronous preparation/authorization API:
+DOM event cancellation is synchronous. Brand-new creation has exactly one
+asynchronous preparation seam: the `create()` callback itself.
 
 ```js
-guards: {
-  add: async ({ label }, context) => boolean,
+create: async (label, { signal }) => {
+  if (!(await confirmDialog(`Add ${label}?`))) return null;
+  return true;
 }
 ```
 
 Contract:
 
-- `false` is a voluntary refusal and mutates nothing.
-- A rejected promise is an application error: `combobox:guarderror` (`detail { guard, error }`) fires, the operation blocks, and cancellation by a user dialog must resolve `false` rather than reject.
-- The guard runs before the synchronous `beforecreate`/`beforeselect` decision points, on user and programmatic paths alike. Its `await` only prepares authorization; it does not keep a mutation open for application reentrancy.
-- Removal and clearing have no async guard. They are synchronous boolean mutations. An application-owned asynchronous confirmation cancels the first attempt in `beforeremove`/`beforeclear`, then retries the same mutation once confirmed.
+- a falsy result is a voluntary refusal and mutates nothing; `true` means the
+  default `{ value: label, label }` item;
+- a rejected promise is an application error: `combobox:createerror`
+  (`detail { label, error }`) fires, the operation blocks, and cancellation by
+  a user dialog must resolve `null`/`false` rather than reject;
+- synchronous `beforecreate` runs before this preparation; synchronous
+  `beforeselect` still authorizes the final selection/materialization. The
+  `await` only prepares data or authorization; it does not keep a mutation
+  open for application reentrancy;
+- removal and clearing have no async guard. They are synchronous boolean
+  mutations. An application-owned asynchronous confirmation cancels the first
+  attempt in `beforeremove`/`beforeclear`, then retries the same mutation once
+  confirmed.
 
 ## 8. Selection order
 
@@ -493,7 +509,6 @@ eligibility (Enter/Tab/create row/createOnBlur: #mayConsume)
     · already selected → idempotent success: consume the text, no value event
     · not selected     → #selectItem (maxItems, disabled, beforeselect)
 → canCreate (create, createFilter, maxItems)
-→ guards.add (sync or async authorization)
 → combobox:beforecreate (synchronous, cancellation-only)
 → create() preparation (sync or async; only an actual Promise locks the input)
 → revalidate after async preparation (alive, intent, maxItems, option appeared meanwhile)
@@ -507,13 +522,14 @@ Entry eligibility (`#mayConsume`) accepts an already-selected match even at
 `maxItems`, because consuming it is not an addition. Selecting an existing
 unselected option still requires creation to be allowed; tokenization is the
 one exception (a token may select any existing match without `create`).
-`guards.add` therefore runs for brand-new creations only, and a refused
-selection, guard or `beforecreate` leaves the typed text editable.
+Creation preparation therefore runs for brand-new creations only, after
+`beforecreate`; a refused selection, falsy creation result or `beforecreate`
+leaves the typed text editable.
 
 One creation runs at a time. A repeated intent is ignored rather than queued:
 the application or user can issue a fresh intent after the current operation
 finishes. Fully local creation/tokenization is synchronous and needs no lock.
-When a guard or `create()` returns an actual Promise, the interaction input is
+When `create()` returns an actual Promise, the interaction input is
 temporarily readonly, so free typing cannot split preparation into competing
 suspended mutations. The readonly projection ends as soon as preparation ends,
 before validation, the synchronous commit and native value notifications.

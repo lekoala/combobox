@@ -183,3 +183,26 @@ test("focus stays in the search input while results are replaced", async ({ page
   expect(state.focused).toBe(true);
   expect(state.rows).toEqual(["Replaced"]);
 });
+
+test("a cancelled selection beforefilter keeps the application-owned result store", async ({ page }) => {
+  const state = await page.evaluate(() => {
+    const select = document.getElementById("tags");
+    const combo = Combobox.getOrCreateInstance(select, {
+      load: async () => [],
+    });
+    const filterEvents = [];
+    combo.input.addEventListener("beforefilter", (event) => {
+      if (event.detail.reason === "select") event.preventDefault();
+    });
+    combo.input.addEventListener("filter", (event) => filterEvents.push(event.type));
+    combo.setResults([{ value: "remote", label: "Remote" }]);
+    const committed = combo.select("2");
+    return {
+      committed,
+      results: combo.results?.map((item) => item.value),
+      filtered: combo.filteredItems.map((item) => item.value),
+      filterEvents,
+    };
+  });
+  expect(state).toEqual({ committed: true, results: ["remote"], filtered: ["remote"], filterEvents: [] });
+});

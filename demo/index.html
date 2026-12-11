@@ -264,11 +264,11 @@
       </section>
 
       <section class="demo-card">
-        <h2>11. Creation guard + application confirmations</h2>
+        <h2>11. Creation confirmation + application confirmations</h2>
         <p class="demo-note">
-          <code>guards.add</code> may be sync or async. <code>false</code> is a voluntary
-          refusal and mutates nothing; a rejected promise is an application error
-          surfaced as <code>combobox:guarderror</code>. Removal and clearing are
+          Asynchronous confirmation lives inside <code>create()</code>. A falsy result
+          is a voluntary refusal and mutates nothing; a rejected promise is an
+          application error surfaced as <code>combobox:createerror</code>. Removal and clearing are
           synchronous mutations: this demo confirms them in application code,
           then retries the mutation. It also shows separators +
           <code>create-on-blur</code>.
@@ -283,7 +283,7 @@
           </select>
         </combo-box>
         <button type="button" id="clear-emails">Clear all (confirmed)</button>
-        <output id="guard-status" class="demo-events">Waiting for actions…</output>
+        <output id="creation-status" class="demo-events">Waiting for actions…</output>
       </section>
 
       <section class="demo-card">
@@ -759,7 +759,7 @@
       });
 
       const demoStatus = (message) => {
-        document.querySelector("#guard-status").textContent = message;
+        document.querySelector("#creation-status").textContent = message;
       };
       const confirmDialog = (message) => Promise.resolve(window.confirm(message));
 
@@ -767,17 +767,15 @@
         createFilter(value) {
           return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
         },
-        guards: {
-          add({ label }, { combobox }) {
-            const exclusive =
-              (label === "ceo@x.dev" && combobox.getSelectedValues().includes("cto@x.dev")) ||
-              (label === "cto@x.dev" && combobox.getSelectedValues().includes("ceo@x.dev"));
-            if (exclusive) {
-              demoStatus("Cannot email both ceo and cto");
-              return false;
-            }
-            return confirmDialog(`Add ${label}?`);
-          },
+        async create(label, { combobox }) {
+          const exclusive =
+            (label === "ceo@x.dev" && combobox.getSelectedValues().includes("cto@x.dev")) ||
+            (label === "cto@x.dev" && combobox.getSelectedValues().includes("ceo@x.dev"));
+          if (exclusive) {
+            demoStatus("Cannot email both ceo and cto");
+            return null;
+          }
+          return (await confirmDialog(`Add ${label}?`)) ? true : null;
         },
       });
 
@@ -918,7 +916,6 @@
             "combobox:beforeload", "combobox:load", "combobox:loaderror",
             "combobox:beforeselect", "combobox:select",
             "combobox:beforecreate", "combobox:create", "combobox:createerror",
-            "combobox:guarderror",
             "combobox:beforeremove", "combobox:remove",
             "combobox:beforeclear", "combobox:clear",
             "combobox:beforereorder", "combobox:reorder",

@@ -29,4 +29,42 @@ test.describe("Public instance surface", () => {
     expect(state.coordinateSpace).toBeUndefined();
     expect(state.tokenQueue).toBeUndefined();
   });
+
+  test("configuration and exposed collections are owned by the instance", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), MODERN);
+    const state = await page.evaluate(() => {
+      const form = document.createElement("form");
+      form.innerHTML = `<select name="choice" multiple><option value="a" selected>A</option><option value="b">B</option></select>`;
+      document.body.append(form);
+      const select = form.querySelector("select");
+      const combo = Combobox.getOrCreateInstance(select, { separators: [","] });
+      const filtered = combo.filteredItems;
+      combo.setResults([{ value: "remote", label: "Remote" }]);
+      const results = combo.results;
+      const firstOrder = combo.selectionOrder;
+      const secondOrder = combo.selectionOrder;
+      const result = {
+        instanceFrozen: Object.isFrozen(combo),
+        optionsFrozen: Object.isFrozen(combo.options),
+        messagesFrozen: Object.isFrozen(combo.options.messages),
+        separatorsFrozen: Object.isFrozen(combo.options.separators),
+        filteredFrozen: Object.isFrozen(filtered),
+        resultsFrozen: Object.isFrozen(results),
+        orderCopied: firstOrder !== secondOrder && firstOrder[0] === secondOrder[0],
+      };
+      combo.dispose();
+      form.remove();
+      return result;
+    });
+
+    expect(state).toEqual({
+      instanceFrozen: true,
+      optionsFrozen: true,
+      messagesFrozen: true,
+      separatorsFrozen: true,
+      filteredFrozen: true,
+      resultsFrozen: true,
+      orderCopied: true,
+    });
+  });
 });

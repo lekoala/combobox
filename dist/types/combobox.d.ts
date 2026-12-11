@@ -19,21 +19,6 @@ export type LoadResult = {
     items: import("./helpers.js").ComboboxItem[];
     cursor: string | null;
 } | import("./helpers.js").ComboboxItem[];
-export type SelectionCommit = {
-    committed: boolean;
-    commitEpoch: number;
-    blockedBy?: "vetoed" | "ineligible" | "capped" | "disposed";
-    /**
-     * The exact option committed for a select-backed mutation
-     */
-    option?: HTMLOptionElement | null;
-};
-export type CreationOutcome = {
-    option: HTMLOptionElement | null;
-    item: import("./helpers.js").ComboboxItem;
-    kind: "idempotent" | "selected" | "created";
-    commitEpoch: number;
-};
 export type LoadCallback = (query: string, context: LoadContext) => Promise<LoadResult>;
 export type CreateContext = {
     signal: AbortSignal;
@@ -46,13 +31,6 @@ export type CreateContext = {
     fallback?: boolean;
 };
 export type CreateCallback = (label: string, context: CreateContext) => any;
-export type GuardContext = {
-    signal: AbortSignal;
-    combobox: Combobox;
-    source: ComboboxSource;
-    input: HTMLInputElement;
-};
-export type GuardCallback = (payload: any, context: GuardContext) => Promise<boolean | void> | boolean | void;
 export type TokenizeCallback = (value: string, context: ComboboxContext) => {
     tokens: string[];
     rest?: string;
@@ -68,38 +46,6 @@ export type TextRenderer = (query: string, context: RenderContext) => Node | str
 export type ErrorRenderer = (query: string, context: RenderContext & {
     error: any;
 }) => Node | string | null | undefined;
-export type AttributeSnapshot = {
-    /**
-     * Restore the captured attributes (removes what
-     * was absent, rewrites what had a value)
-     */
-    restore: () => void;
-};
-export type OriginalState = {
-    /**
-     * Placeholder standing in for
-     * a relocated author-supplied filter input
-     */
-    filterInputPlaceholder: Comment | null;
-    /**
-     *   `<label>` elements whose `id` the engine invented for `aria-labelledby`
-     */
-    inventedLabels: Array<{
-        label: HTMLLabelElement;
-        id: string;
-    }>;
-    /**
-     * Authored
-     * accessible attributes on the interaction input
-     */
-    inputAccessible: Map<string, string | null> | null;
-    /**
-     *   Authored `data-filtered` values snapshotted on first write
-     */
-    optionMarkers: WeakMap<HTMLOptionElement, {
-        filtered: string | null;
-    }>;
-};
 export type Messages = import("./messages.js").Messages;
 export type RenderMap = {
     option?: ItemRenderer;
@@ -109,9 +55,6 @@ export type RenderMap = {
     noResults?: TextRenderer;
     loading?: TextRenderer;
     error?: ErrorRenderer;
-};
-export type GuardMap = {
-    add?: GuardCallback;
 };
 export type ComboboxOptions = {
     match?: MatchStrategy | ((item: import("./helpers.js").ComboboxItem, query: string, context: ComboboxContext) => boolean);
@@ -141,7 +84,6 @@ export type ComboboxOptions = {
     toggleSelected?: boolean;
     labelField?: string;
     valueField?: string;
-    guards?: GuardMap;
     selectionOrder?: "source" | "selected";
     /**
      * Picker coordinate
@@ -158,27 +100,26 @@ export type ComboboxOptions = {
     score?: (item: import("./helpers.js").ComboboxItem, query: string, context: ComboboxContext) => number | false | null;
     filter?: (item: import("./helpers.js").ComboboxItem, query: string, context: ComboboxContext) => boolean;
 };
-export type ResolvedOptions = ComboboxOptions & {
+export type ResolvedOptions = Omit<ComboboxOptions, "searchFields" | "separators" | "messages" | "render"> & {
     match: MatchStrategy | ((item: import("./helpers.js").ComboboxItem, query: string, context: ComboboxContext) => boolean);
-    searchFields: string | string[];
+    searchFields: string | readonly string[];
     minChars: number;
     allowEmptyOption: boolean;
     placeholder: string;
     chipClass: string;
-    messages: Messages;
+    messages: Readonly<Messages>;
     loadOnEmpty: boolean;
     debounce: number;
     maxItems: number;
     maxOptions: number;
-    separators: string[];
+    separators: readonly string[];
     createOnBlur: boolean;
     autoselectFirst: boolean;
     tabSelect: boolean;
     toggleSelected: boolean;
-    guards: GuardMap;
     selectionOrder: "source" | "selected";
     coordinateSpace: "viewport" | "document";
-    render: RenderMap;
+    render: Readonly<RenderMap>;
     load: LoadCallback | null;
     create: boolean | CreateCallback;
     createFilter: ((value: string, context: ComboboxContext) => boolean) | null;
@@ -189,44 +130,6 @@ export type ResolvedOptions = ComboboxOptions & {
     filter: ((item: import("./helpers.js").ComboboxItem, query: string, context: ComboboxContext) => boolean) | null;
     anchor: HTMLElement | null;
 };
-export type ViewState = {
-    /**
-     * Wrapper control (select-only; null for
-     * an input whose source input is itself the control)
-     */
-    control: HTMLElement | null;
-    input: HTMLInputElement;
-    /**
-     * Only meaningful for a select
-     */
-    chips: HTMLElement | null;
-    /**
-     * Only meaningful for an input
-     */
-    datalist: HTMLDataListElement | null;
-    inputSnapshot: AttributeSnapshot | null;
-    sourceSnapshot: AttributeSnapshot | null;
-};
-/**
- * Optional bookkeeping snapshot of one element's attributes so `dispose()` can
- * restore the authored state exactly.
- * @typedef {Object} AttributeSnapshot
- * @property {() => void} restore Restore the captured attributes (removes what
- *   was absent, rewrites what had a value)
- */
-/**
- * Authored state the engine mutates on elements it does not own, captured so
- * `dispose()` can restore it exactly.
- * @typedef {Object} OriginalState
- * @property {Comment | null} filterInputPlaceholder Placeholder standing in for
- *   a relocated author-supplied filter input
- * @property {Array<{ label: HTMLLabelElement, id: string }>} inventedLabels
- *   `<label>` elements whose `id` the engine invented for `aria-labelledby`
- * @property {Map<string, string | null> | null} inputAccessible Authored
- *   accessible attributes on the interaction input
- * @property {WeakMap<HTMLOptionElement, { filtered: string | null }>} optionMarkers
- *   Authored `data-filtered` values snapshotted on first write
- */
 /**
  * UI status messages (noResults/loading/loadError text, create/position label
  * producers). See messages.js for the canonical catalog and the locale
@@ -245,14 +148,6 @@ export type ViewState = {
  * @property {TextRenderer} [noResults]
  * @property {TextRenderer} [loading]
  * @property {ErrorRenderer} [error]
- */
-/**
- * Async creation guard. `false` is a voluntary refusal that mutates nothing;
- * a rejected promise is an application error surfaced via `combobox:guarderror`.
- * Removal and clearing have no async guard: applications own confirmation
- * workflows and then call the synchronous mutation API.
- * @typedef {Object} GuardMap
- * @property {GuardCallback} [add]
  */
 /**
  * Combobox configuration. All properties are optional; the engine deep-merges
@@ -282,7 +177,6 @@ export type ViewState = {
  * @property {boolean} [toggleSelected]
  * @property {string} [labelField]
  * @property {string} [valueField]
- * @property {GuardMap} [guards]
  * @property {"source" | "selected"} [selectionOrder]
  * @property {"viewport" | "document"} [coordinateSpace] Picker coordinate
  *   space: "viewport" uses position: fixed (default), "document" uses
@@ -297,27 +191,26 @@ export type ViewState = {
  * Internal options after the defaults merge. Every defaulted field is present
  * and readable without optional-chaining; the nullable seams (`load`, `create`
  * and friends) stay nullable and are always guarded by `typeof === "function"`.
- * @typedef {ComboboxOptions & {
+ * @typedef {Omit<ComboboxOptions, "searchFields" | "separators" | "messages" | "render"> & {
  *   match: MatchStrategy | ((item: import("./helpers.js").ComboboxItem, query: string, context: ComboboxContext) => boolean),
- *   searchFields: string | string[],
+ *   searchFields: string | readonly string[],
  *   minChars: number,
  *   allowEmptyOption: boolean,
  *   placeholder: string,
  *   chipClass: string,
- *   messages: Messages,
+ *   messages: Readonly<Messages>,
  *   loadOnEmpty: boolean,
  *   debounce: number,
  *   maxItems: number,
  *   maxOptions: number,
- *   separators: string[],
+ *   separators: readonly string[],
  *   createOnBlur: boolean,
  *   autoselectFirst: boolean,
  *   tabSelect: boolean,
  *   toggleSelected: boolean,
- *   guards: GuardMap,
  *   selectionOrder: "source" | "selected",
  *   coordinateSpace: "viewport" | "document",
- *   render: RenderMap,
+ *   render: Readonly<RenderMap>,
  *   load: LoadCallback | null,
  *   create: boolean | CreateCallback,
  *   createFilter: ((value: string, context: ComboboxContext) => boolean) | null,
@@ -328,19 +221,6 @@ export type ViewState = {
  *   filter: ((item: import("./helpers.js").ComboboxItem, query: string, context: ComboboxContext) => boolean) | null,
  *   anchor: HTMLElement | null,
  * }} ResolvedOptions
- */
-/**
- * State produced by the two initialisation branches (select vs input+datalist).
- * Both return every property so the constructor receives a uniform view; the
- * null-able entries are genuinely branch- or mode-conditional.
- * @typedef {Object} ViewState
- * @property {HTMLElement | null} control Wrapper control (select-only; null for
- *   an input whose source input is itself the control)
- * @property {HTMLInputElement} input
- * @property {HTMLElement | null} chips Only meaningful for a select
- * @property {HTMLDataListElement | null} datalist Only meaningful for an input
- * @property {AttributeSnapshot | null} inputSnapshot
- * @property {AttributeSnapshot | null} sourceSnapshot
  */
 /**
  * Native-first combobox / filterable-select skeleton.
@@ -362,8 +242,8 @@ export declare class Combobox {
     isMultiple: boolean;
     id: number;
     mode: string;
-    /** @type {ResolvedOptions} */
-    options: ResolvedOptions;
+    /** @type {Readonly<ResolvedOptions>} */
+    options: Readonly<ResolvedOptions>;
     /** @type {HTMLElement | null} */
     fallbackControl: HTMLElement | null;
     /** @type {HTMLElement | null} */
@@ -442,7 +322,7 @@ export declare class Combobox {
      * @param {ComboboxOptions} options
      */
     constructor(element: ComboboxSource, options?: ComboboxOptions);
-    get visibleItems(): import("./helpers.js").ComboboxItem[];
+    get visibleItems(): readonly import("./helpers.js").ComboboxItem[];
     /**
      * True while an operation owns the result area (remote load or async
      * creation). Rendering and navigation use this merged view; `loading` and
@@ -461,23 +341,23 @@ export declare class Combobox {
      * The current result store after the match/filter/score/sort pipeline. The
      * array is a read-only view: mutate it through the public API.
      * @public
-     * @returns {import("./helpers.js").ComboboxItem[]}
+     * @returns {readonly import("./helpers.js").ComboboxItem[]}
      */
-    get filteredItems(): import("./helpers.js").ComboboxItem[];
+    get filteredItems(): readonly import("./helpers.js").ComboboxItem[];
     /**
      * Transient remote/custom results, or `null` when the source catalogue is
      * authoritative. Read-only view.
      * @public
-     * @returns {import("./helpers.js").ComboboxItem[] | null}
+     * @returns {readonly import("./helpers.js").ComboboxItem[] | null}
      */
-    get results(): import("./helpers.js").ComboboxItem[] | null;
+    get results(): readonly import("./helpers.js").ComboboxItem[] | null;
     /**
      * The remembered selection order (option identities, never values).
      * Read-only view; use `move()` to reorder.
      * @public
-     * @returns {HTMLOptionElement[]}
+     * @returns {readonly HTMLOptionElement[]}
      */
-    get selectionOrder(): HTMLOptionElement[];
+    get selectionOrder(): readonly HTMLOptionElement[];
     /**
      * The cursor returned by the last paged remote load, or null.
      * @public
@@ -666,4 +546,3 @@ export declare class Combobox {
     dispose(): void;
 }
 export default Combobox;
-//# sourceMappingURL=combobox.d.ts.map

@@ -17,6 +17,46 @@ For migrations from other libraries, see [Tom Select](MIGRATION_FROM_TOM_SELECT.
 <combo-box create>
 ```
 
+## Upgrading to 0.9
+
+- **`guards.add` was removed.** Move asynchronous authorization or confirmation
+  into `create()` itself. `combobox:beforecreate` still runs first as the
+  synchronous cancellation point. A falsy callback result refuses creation;
+  `true` uses the default `{ value: label, label }` item; a rejection emits
+  `combobox:createerror`.
+
+```js
+// Before
+guards: {
+  add: async ({ label }) => confirmDialog(`Add ${label}?`),
+},
+create: async (label) => ({ value: await createTag(label), label }),
+
+// After
+create: async (label, { signal }) => {
+  if (!(await confirmDialog(`Add ${label}?`))) return null;
+  return { value: await createTag(label, { signal }), label };
+},
+
+// Or, when no server identity is needed:
+create: async (label) => ((await confirmDialog(`Add ${label}?`)) ? true : null),
+```
+
+- **Engine configuration is a construction-time snapshot.** `combobox.options`
+  and the instance itself are read-only. On `<combo-box>`, use `configure()`
+  (which rebuilds the engine); in imperative code, dispose/replace the instance
+  instead of mutating options after construction.
+- **Exposed collections honor their read-only contract.** `filteredItems` and
+  `results` are frozen arrays, and `selectionOrder` returns a copy. Treat item
+  objects themselves as read-only too: mutation is not a supported way to
+  update the catalogue or projection.
+- **`guards.remove` and `guards.clear` were removed.** `remove()` and
+  `clear()` are synchronous boolean mutations. Applications own asynchronous
+  confirmation: cancel the first synchronous `beforeremove`/`beforeclear`,
+  confirm, revalidate the selection that was shown, then retry the mutation.
+- **`combobox:guarderror` was removed.** Creation failures use
+  `combobox:createerror`.
+
 ## Upgrading to 0.8
 
 - **Rebuilds are non-destructive for the value.** Changing `<combo-box>`
@@ -35,7 +75,7 @@ For migrations from other libraries, see [Tom Select](MIGRATION_FROM_TOM_SELECT.
 - **One creation pipeline.** An existing option always wins over creating a new
   one. Selecting an already-selected match is an idempotent success: the text is
   consumed, no `input`/`change`/`combobox:select` fires, and `maxItems` does not
-  reject it. `guards.add` still runs only for brand-new items. The native
+  reject it. `guards.add` still ran only for brand-new items in 0.8. The native
   fallback now uses the same selection commit, so it clears `aria-invalid` and
   emits `combobox:select` for an existing match.
 - The engine no longer writes `data-active-option` on source `<option>`s. The
@@ -111,7 +151,7 @@ The wrapper owns only lifecycle (upgrade/dispose); the native source never chang
 | `debounceTime` | Keep | `debounce` |
 | `notFoundMessage` | Keep, grouped | `messages.noResults` (+ `render.noResults` override) |
 | callbacks | Prefer events/hooks | lifecycle CustomEvents + render/load/create hooks |
-| `confirmAdd` | Implemented as `guards.add` | explicit async creation-guard contract: `false` refuses, rejected promises are app errors (`combobox:guarderror`) |
+| `confirmAdd` | Implemented in `create()` | asynchronous preparation/confirmation in the create callback: falsy refuses, `true` uses the default item, rejected promises are app errors (`combobox:createerror`) |
 | `confirmClear` | Application-owned | cancel the first synchronous `combobox:beforeclear`, confirm asynchronously, revalidate that the shown selection is unchanged (ask again otherwise), then retry `clear()` |
 | programmatic `addItem/setItem/removeItem/removeAll` | Keep | `select/remove/clear/addOption` |
 | paste multiple tags | Keep | tokenizer/paste (implemented) |
@@ -153,7 +193,7 @@ illustrations, the coverage matrix in `TESTING.md` is the proof.
 | optgroup / disabled option / disabled select | covered | `sync()`, disabled propagation |
 | native validation + reset | covered | `checkValidity()`/`invalid`/reset restore default selections incl. duplicate `value` |
 | allow clear / clear API | covered | `clear()`; the clear affordance stays application-authored |
-| allow new (`allowNew`) | redesigned | `create` + `createFilter` + sync/async `create` + `guards.add` |
+| allow new (`allowNew`) | redesigned | `create` + `createFilter` + sync/async `create` preparation |
 | regex (`canAdd`) | redesigned | `createFilter()` |
 | separator / paste of several values | covered | `separators` + `tokenize` seam, sequential consumption |
 | add on blur | covered | `createOnBlur` (real leave only; IME-safe) |

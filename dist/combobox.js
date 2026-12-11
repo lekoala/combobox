@@ -1014,7 +1014,6 @@
     toggleSelected: false,
     labelField: undefined,
     valueField: undefined,
-    guards: {},
     selectionOrder: "source",
     coordinateSpace: "viewport",
     sort: null,
@@ -1098,25 +1097,19 @@
 
   class Combobox {
     static supported = supportsModernCombobox();
-    #suppressReopen = false;
+    #suppressFocusOpen = false;
     #suppressInputEvent = false;
     #sourceChangeEvents = new Set;
     #tokenBatchActive = false;
     #creationActive = false;
-    #creationInputLocked = false;
     #editEpoch = 0;
     #commitEpoch = 0;
     #resetPending = false;
     #closeEpoch = 0;
     #searchEpoch = 0;
     #boundLabelClicks = new WeakSet;
-    #separatorKey = "";
     #splitTokens = prepareTokenSplitter([]);
     #original;
-    #boundLabels = [];
-    #ownsInput = false;
-    #inputSnapshot = null;
-    #sourceSnapshot = null;
     #loadController = null;
     #chipOptions = new WeakMap;
     #picker = null;
@@ -1187,7 +1180,7 @@
       this.#selectionOrder = this.isSelect ? Array.from(this.#selectSource().selectedOptions) : [];
       this.id = ++uid;
       this.mode = options.mode === "fallback" || !Combobox.supported ? "fallback" : "enhanced";
-      this.options = {
+      const resolvedOptions = {
         ...DEFAULTS,
         chipClass: defaultChipClass,
         ...options,
@@ -1200,18 +1193,24 @@
           ...options.render || {}
         }
       };
-      this.options.chipClass = String(this.options.chipClass ?? "");
-      if (!["document", "viewport"].includes(this.options.coordinateSpace)) {
-        this.options.coordinateSpace = "viewport";
+      resolvedOptions.chipClass = String(resolvedOptions.chipClass ?? "");
+      if (!["document", "viewport"].includes(resolvedOptions.coordinateSpace)) {
+        resolvedOptions.coordinateSpace = "viewport";
       }
+      resolvedOptions.messages = Object.freeze({ ...resolvedOptions.messages });
+      resolvedOptions.render = Object.freeze({ ...resolvedOptions.render });
+      resolvedOptions.separators = Object.freeze([...resolvedOptions.separators]);
+      resolvedOptions.searchFields = Array.isArray(resolvedOptions.searchFields) ? Object.freeze([...resolvedOptions.searchFields]) : resolvedOptions.searchFields;
+      this.options = Object.freeze(resolvedOptions);
+      this.#splitTokens = prepareTokenSplitter(this.options.separators);
       this.#original = {
         filterInputPlaceholder: null,
         inventedLabels: [],
         inputAccessible: null,
-        optionMarkers: new WeakMap
+        optionMarkers: new WeakMap,
+        inputSnapshot: null,
+        sourceSnapshot: null
       };
-      this.#boundLabels = [];
-      this.#ownsInput = false;
       this.fallbackControl = null;
       this.control = null;
       this.anchor = null;
@@ -1227,8 +1226,8 @@
           this.input = view.input;
           this.chips = view.chips;
           this.datalist = view.datalist;
-          this.#inputSnapshot = view.inputSnapshot;
-          this.#sourceSnapshot = view.sourceSnapshot;
+          this.#original.inputSnapshot = view.inputSnapshot;
+          this.#original.sourceSnapshot = view.sourceSnapshot;
           const requestedAnchor = this.options.anchor;
           this.anchor = requestedAnchor instanceof HTMLElement ? requestedAnchor : view.control || view.input;
           this.#picker = new Picker({
@@ -1251,6 +1250,7 @@
         }
       }
       instances.set(element, this);
+      Object.freeze(this);
     }
     #selectSource() {
       return selectSourceOf(this);
@@ -1385,7 +1385,6 @@
         input.hidden = false;
         return { input, inputSnapshot };
       }
-      this.#ownsInput = true;
       return { input: document.createElement("input"), inputSnapshot: null };
     }
     #copyAccessibleName(input) {
@@ -1398,7 +1397,6 @@
             label.removeAttribute("id");
         }
         this.#original.inventedLabels = [];
-        this.#boundLabels = [];
         for (const [attribute, value] of this.#original.inputAccessible) {
           if (value === null)
             input.removeAttribute(attribute);
@@ -1432,13 +1430,13 @@
       if (wrapped)
         labels.push(wrapped);
       const seen = new Set;
-      this.#boundLabels = labels.filter((label) => {
+      const boundLabels = labels.filter((label) => {
         if (seen.has(label))
           return false;
         seen.add(label);
         return true;
       });
-      const labelIds = this.#boundLabels.map((label, index) => {
+      const labelIds = boundLabels.map((label, index) => {
         if (!label.id) {
           label.id = `combobox-label-${this.id}-${index}`;
           this.#original.inventedLabels.push({ label, id: label.id });
@@ -1447,7 +1445,7 @@
       });
       if (labelIds.length)
         input.setAttribute("aria-labelledby", labelIds.join(" "));
-      for (const label of this.#boundLabels) {
+      for (const label of boundLabels) {
         if (this.#boundLabelClicks.has(label))
           continue;
         this.#boundLabelClicks.add(label);
@@ -1494,7 +1492,7 @@
       return this.#results;
     }
     get selectionOrder() {
-      return this.#selectionOrder;
+      return [...this.#selectionOrder];
     }
     get nextCursor() {
       return this.#nextCursor;
@@ -1533,7 +1531,7 @@
       return this.#picker?.status ?? null;
     }
     setResults(items) {
-      this.#results = Array.from(items || [], (item) => toItem(item, this.#fields())).filter((item) => item !== null);
+      this.#results = Object.freeze(Array.from(items || [], (item) => toItem(item, this.#fields())).filter((item) => item !== null));
       return this;
     }
     clearResults() {
@@ -1712,7 +1710,7 @@
     #onInputEvent(event) {
       switch (event.type) {
         case "focus": {
-          if (this.#suppressReopen)
+          if (this.#suppressFocusOpen)
             return;
           if (this.#isLocked())
             return;
@@ -1806,11 +1804,11 @@
       return true;
     }
     #focusInputWithoutReopen() {
-      this.#suppressReopen = true;
+      this.#suppressFocusOpen = true;
       try {
         this.#inputEl().focus();
       } finally {
-        this.#suppressReopen = false;
+        this.#suppressFocusOpen = false;
       }
     }
     #onChipsEvent(event) {
@@ -1850,18 +1848,16 @@
           if (this.isSelect && this.isMultiple && this.options.createOnBlur && !this.#composing && !this.#isLocked()) {
             const value = this.#inputEl().value;
             const edit = this.#editEpoch;
-            this.#suppressReopen = true;
-            try {
-              if (this.#separatorsActive()) {
-                const result = await this.#tryProcessTokens(this.#inputEl().value, { final: true });
-                if (this.#alive() && edit === this.#editEpoch && this.#inputEl().value === value && result) {
-                  this.#inputEl().value = result.rest;
-                }
-              } else if (value.trim() && this.#mayConsume(value.trim())) {
-                await this.#create(value.trim(), { input: this.#inputEl() });
+            if (this.#separatorsActive()) {
+              const result = await this.#tryProcessTokens(this.#inputEl().value, {
+                final: true,
+                leaving: true
+              });
+              if (this.#alive() && edit === this.#editEpoch && this.#inputEl().value === value && result) {
+                this.#inputEl().value = result.rest;
               }
-            } finally {
-              this.#suppressReopen = false;
+            } else if (value.trim() && this.#mayConsume(value.trim())) {
+              await this.#create(value.trim(), { input: this.#inputEl(), leaving: true });
             }
             if (!this.#alive() || edit !== this.#editEpoch)
               return;
@@ -2045,7 +2041,7 @@
       if (before.defaultPrevented || signal.aborted || !this.#alive() || this.#resetPending)
         return false;
       this.#loading = true;
-      this.#renderLoading();
+      this.#renderList();
       if (show())
         this.show();
       try {
@@ -2097,7 +2093,7 @@
     }
     #applyFilter(query) {
       const items = this.#items();
-      const visible = computeFilteredItems(this, items, query);
+      const visible = Object.freeze(computeFilteredItems(this, items, query));
       this.#filteredItems = visible;
       const visibleOptions = new Set(visible.map((item) => item.option));
       for (const item of items) {
@@ -2131,15 +2127,45 @@
         return true;
       return this.#canCreate(value, this.#inputEl());
     }
+    #projectLocalSelectFilter() {
+      const closeEpoch = this.#closeEpoch;
+      const before = emit(this.#inputEl(), "beforefilter", {
+        query: this.#query,
+        combobox: this,
+        source: this.source,
+        reason: "select"
+      }, { cancelable: true });
+      if (!this.#alive())
+        return;
+      if (!before.defaultPrevented && typeof this.options.load === "function")
+        this.clearResults();
+      this.#applyFilter(this.#query);
+      if (before.defaultPrevented || this.#resetPending)
+        return;
+      emit(this.#inputEl(), "filter", {
+        query: this.#query,
+        combobox: this,
+        items: this.#filteredItems,
+        source: this.source
+      });
+      if (closeEpoch === this.#closeEpoch)
+        this.show();
+    }
     #renderList() {
       this.#listEl().replaceChildren();
       this.#statusEl().textContent = "";
       if (this.busy) {
-        this.#renderLoading();
+        this.#setActive(-1);
+        const rendered = this.options.render.loading?.(this.#query, { combobox: this });
+        this.#listEl().append(createStatusRow({ modifier: "cb-loading", content: rendered ?? this.options.messages.loading }));
+        this.#statusEl().textContent = this.options.messages.loading ?? "";
         return;
       }
       if (this.#loadError) {
-        this.#renderError();
+        this.#setActive(-1);
+        const rendered = this.options.render.error?.(this.#query, { error: this.#loadError, combobox: this });
+        this.#listEl().append(createStatusRow({ modifier: "cb-error", content: rendered ?? this.options.messages.loadError }));
+        this.#statusEl().textContent = this.options.messages.loadError ?? "";
         return;
       }
       let currentGroup = null;
@@ -2187,20 +2213,6 @@
           this.#statusEl().textContent = this.options.messages.noResults ?? "";
         }
       }
-    }
-    #renderLoading() {
-      this.#listEl().replaceChildren();
-      this.#setActive(-1);
-      const rendered = this.options.render.loading?.(this.#query, { combobox: this });
-      this.#listEl().append(createStatusRow({ modifier: "cb-loading", content: rendered ?? this.options.messages.loading }));
-      this.#statusEl().textContent = this.options.messages.loading ?? "";
-    }
-    #renderError() {
-      this.#listEl().replaceChildren();
-      this.#setActive(-1);
-      const rendered = this.options.render.error?.(this.#query, { error: this.#loadError, combobox: this });
-      this.#listEl().append(createStatusRow({ modifier: "cb-error", content: rendered ?? this.options.messages.loadError }));
-      this.#statusEl().textContent = this.options.messages.loadError ?? "";
     }
     #renderChips() {
       const chips = this.#chipsEl();
@@ -2408,7 +2420,7 @@
       this.#removeOption(option, { finalize: () => this.#restorePosition(snapshot) });
       return true;
     }
-    #selectItem(item, { materialize = true, keepQuery = false, finalize = undefined } = {}) {
+    #selectItem(item, { materialize = true, keepQuery = false, finalize = undefined, leaving = false } = {}) {
       if (item.disabled)
         return false;
       let option = null;
@@ -2434,7 +2446,7 @@
         this.hide();
         return false;
       }
-      return this.#commitItemSelection(option, item, { keepQuery, finalize });
+      return this.#commitItemSelection(option, item, { keepQuery, finalize, leaving });
     }
     #alive() {
       return instances.get(this.source) === this && !this.#abortController.signal.aborted;
@@ -2451,7 +2463,7 @@
       const commit = this.#commitEpoch;
       return () => this.#alive() && !this.#resetPending && this.#commitEpoch === commit;
     }
-    #commitItemSelection(option, item, { keepQuery = false, finalize = undefined } = {}) {
+    #commitItemSelection(option, item, { keepQuery = false, finalize = undefined, leaving = false } = {}) {
       if (this.isSelect && option)
         item = { ...item, option, selected: true };
       if (this.isSelect && option && (option.closest("select") !== this.#selectSource() || isOptionDisabled(option))) {
@@ -2486,22 +2498,25 @@
           commitEpoch = this.#commit(finalize);
         } else if (this.isMultiple) {
           const snapshot = keepQuery ? this.#positionSnapshot(item) : null;
+          const localSelectFilter = !leaving && !this.#closeOnSelect() && !snapshot && !this.#shouldLoad("");
           selectOption.selected = true;
           this.#rememberSelection(selectOption);
           if (!keepQuery)
             this.#inputEl().value = "";
           commitEpoch = this.#commit(() => {
-            if (this.#suppressReopen) {
+            if (leaving) {
               if (snapshot)
                 this.#restorePosition(snapshot);
             } else if (this.#closeOnSelect())
               this.hide();
             else if (snapshot) {
               this.#restorePosition(snapshot);
-            } else
+            } else if (localSelectFilter)
+              this.#projectLocalSelectFilter();
+            else
               this.search("", { show: true, reason: "select" });
             finalize?.();
-          });
+          }, { deferFilter: localSelectFilter });
         } else {
           selectOption.selected = true;
           this.#selectionOrder = [selectOption];
@@ -2526,7 +2541,7 @@
         return { committed: true, commitEpoch, option };
       return { committed: true, commitEpoch, option };
     }
-    #create(label, { input = this.#inputEl(), token = false, fallback = false } = {}) {
+    #create(label, { input = this.#inputEl(), token = false, fallback = false, leaving = false } = {}) {
       const term = String(label ?? "").trim();
       if (!term)
         return null;
@@ -2534,13 +2549,13 @@
       const finalize = fallback && !token ? () => {
         input.value = "";
         input.focus();
-      } : !fallback && !token && this.isMultiple && this.#suppressReopen ? () => {
+      } : !fallback && !token && this.isMultiple && leaving ? () => {
         input.value = "";
         this.refresh();
         this.hide();
       } : undefined;
       const createdFinalize = !fallback && !token ? () => {
-        if (this.isMultiple && this.#suppressReopen)
+        if (this.isMultiple && leaving)
           return;
         input.value = "";
       } : undefined;
@@ -2561,7 +2576,7 @@
           }
           if (!token && !this.#canCreate(term, input))
             return null;
-          const selection = this.#selectItem(existing, { keepQuery: token, finalize });
+          const selection = this.#selectItem(existing, { keepQuery: token, finalize, leaving });
           if (selection === false || !selection.committed)
             return null;
           return {
@@ -2573,18 +2588,14 @@
         }
         if (!this.#canCreate(term, input))
           return null;
-        const created = this.#runCreation(term, input, { token, fallback, finalize, createdFinalize });
-        const outcome = (preparation) => {
-          if (!preparation)
-            return null;
-          return {
-            kind: preparation.materialized ? "created" : "selected",
-            option: preparation.item.option,
-            item: preparation.item,
-            commitEpoch: preparation.commitEpoch
-          };
-        };
-        return isThenable(created) ? created.then(outcome) : outcome(created);
+        return this.#runCreation(term, input, {
+          token,
+          fallback,
+          finalize,
+          createdFinalize,
+          leaving,
+          intent: isCurrent
+        });
       };
       const result = this.#serializeCreation(operation);
       const finish = (outcome) => {
@@ -2594,7 +2605,7 @@
           if (token)
             return outcome;
           input.value = "";
-          if (!this.#suppressReopen) {
+          if (!leaving) {
             if (this.isMultiple)
               this.refresh();
             else
@@ -2624,10 +2635,8 @@
       };
     }
     #lockInteractionInput(input) {
-      this.#creationInputLocked = true;
       input.readOnly = true;
       return () => {
-        this.#creationInputLocked = false;
         if (this.#alive())
           input.readOnly = this.#isReadonly();
       };
@@ -2655,8 +2664,14 @@
         throw error;
       });
     }
-    #runCreation(label, input, { fallback = false, token = false, finalize = undefined, createdFinalize = undefined } = {}) {
-      const isCurrent = this.#creationIntent(input);
+    #runCreation(label, input, {
+      fallback = false,
+      token = false,
+      finalize = undefined,
+      createdFinalize = undefined,
+      leaving = false,
+      intent
+    }) {
       let unlockInput = null;
       const lockInput = () => {
         if (unlockInput || !this.#alive())
@@ -2670,34 +2685,29 @@
       };
       const finishCreated = (result) => {
         releaseInput();
-        return this.#finishCreatedResult(label, result, isCurrent, {
+        return this.#finishCreatedResult(label, result, intent, {
           token,
           finalize,
-          createdFinalize
+          createdFinalize,
+          leaving
         });
       };
       const fail = (error) => {
         releaseInput();
         return this.#creationError(label, error);
       };
-      const guard = this.#runGuard("add", { label }, input);
-      const afterGuard = (verdict) => {
-        if (!verdict.ok || !isCurrent()) {
-          releaseInput();
-          return null;
-        }
-        const before = emit(this.source, "combobox:beforecreate", {
-          combobox: this,
-          label
-        }, { cancelable: true });
-        if (before.defaultPrevented || !this.#alive()) {
-          releaseInput();
-          return null;
-        }
-        if (typeof this.options.create !== "function") {
-          return finishCreated({ value: label, label });
-        }
-        let result;
+      if (!intent())
+        return null;
+      const before = emit(this.source, "combobox:beforecreate", {
+        combobox: this,
+        label
+      }, { cancelable: true });
+      if (before.defaultPrevented || !this.#alive())
+        return null;
+      let result;
+      if (typeof this.options.create !== "function") {
+        result = { value: label, label };
+      } else {
         try {
           result = this.options.create(label, {
             signal: this.#abortController.signal,
@@ -2709,42 +2719,36 @@
         } catch (error) {
           return fail(error);
         }
-        if (!isThenable(result)) {
-          return finishCreated(result);
-        }
-        lockInput();
-        this.#creating = true;
-        if (!fallback)
-          this.#renderLoading();
-        const settle = () => {
-          this.#creating = false;
-          if (!fallback && this.#alive())
-            this.#applyFilter(this.#query);
-        };
-        return result.then((created) => {
-          settle();
-          return finishCreated(created);
-        }, (error) => {
-          settle();
-          return fail(error);
-        });
-      };
-      if (!isThenable(guard))
-        return afterGuard(guard);
+      }
+      if (!isThenable(result))
+        return finishCreated(result);
       lockInput();
-      return guard.then(afterGuard);
+      this.#creating = true;
+      if (!fallback)
+        this.#renderList();
+      const settle = () => {
+        this.#creating = false;
+      };
+      const finishAsync = (complete) => {
+        settle();
+        const outcome = complete();
+        if (!outcome && !fallback && this.#alive())
+          this.#applyFilter(this.#query);
+        return outcome;
+      };
+      return result.then((created) => finishAsync(() => finishCreated(created)), (error) => finishAsync(() => fail(error)));
     }
     #creationError(label, error) {
       if (error?.name !== "AbortError" && this.#alive())
         emit(this.source, "combobox:createerror", { combobox: this, label, error });
       return null;
     }
-    #finishCreatedResult(label, result, isCurrent, { token = false, finalize = undefined, createdFinalize = undefined }) {
+    #finishCreatedResult(label, result, isCurrent, { token = false, finalize = undefined, createdFinalize = undefined, leaving = false }) {
       if (!result)
         return null;
       let created;
       try {
-        created = toItem(result, this.#fields());
+        created = toItem(result === true ? { value: label, label } : result, this.#fields());
       } catch (error) {
         return this.#creationError(label, error);
       }
@@ -2764,7 +2768,7 @@
             return null;
           commitEpoch = selection.commitEpoch;
         }
-        return { item: { ...appeared, option, selected: true }, commitEpoch, materialized: false };
+        return { kind: "selected", option, item: { ...appeared, option, selected: true }, commitEpoch };
       }
       if (this.#isAtMaxItems())
         return null;
@@ -2776,6 +2780,7 @@
       }
       const selection = this.#commitItemSelection(null, created, {
         keepQuery: token,
+        leaving,
         finalize: () => {
           finalize?.();
           createdFinalize?.();
@@ -2790,31 +2795,7 @@
         option: selection.option,
         selected: true
       };
-      return { item, commitEpoch: selection.commitEpoch, materialized: true };
-    }
-    #runGuard(name, payload, input) {
-      const guard = this.options.guards[name];
-      if (typeof guard !== "function")
-        return { ok: true };
-      const failure = (error) => {
-        if (this.#alive())
-          emit(this.source, "combobox:guarderror", { combobox: this, guard: name, error });
-        return { ok: false, refused: false, error };
-      };
-      let result;
-      try {
-        result = guard(payload, {
-          combobox: this,
-          source: this.source,
-          input,
-          signal: this.#abortController.signal
-        });
-      } catch (error) {
-        return failure(error);
-      }
-      if (!isThenable(result))
-        return { ok: result !== false, refused: result === false };
-      return result.then((verdict) => ({ ok: verdict !== false, refused: verdict === false }), (error) => failure(error));
+      return { kind: "created", option: selection.option, item, commitEpoch: selection.commitEpoch };
     }
     #closeOnSelect() {
       return this.options.closeOnSelect ?? !this.isMultiple;
@@ -2830,28 +2811,21 @@
         const entries = tokens.map((text) => ({ text: String(text), sep: "" }));
         return { entries, rest: String(result?.rest ?? "") };
       }
-      const separatorKey = JSON.stringify(this.options.separators);
-      if (separatorKey !== this.#separatorKey) {
-        this.#separatorKey = separatorKey;
-        this.#splitTokens = prepareTokenSplitter(this.options.separators);
-      }
       const { done, rest } = this.#splitTokens(value);
       const entries = final && rest.trim() ? [...done, { text: rest.trim(), sep: "" }] : done;
       return { entries, rest: final ? "" : rest };
     }
     #resolveTokenCommit() {
-      if (this.#isAtMaxItems())
-        return null;
       const resolved = this.#resolveTokens(this.#inputEl().value, true);
       const { entries } = resolved;
       const term = entries.map((entry) => entry.text.trim()).find(Boolean);
       if (!term)
         return null;
       const existing = this.#findCreateMatch(term);
-      const canCommit = existing !== null && !existing.disabled || this.#canCreate(term, this.#inputEl());
+      const canCommit = existing !== null && !existing.disabled ? existing.option?.selected === true || !this.#isAtMaxItems() : this.#canCreate(term, this.#inputEl());
       return canCommit ? resolved : null;
     }
-    #processTokens(value, { final = false, resolved = undefined } = {}) {
+    #processTokens(value, { final = false, resolved = undefined, leaving = false } = {}) {
       if (!this.#separatorsActive() || this.#tokenBatchActive)
         return null;
       const input = this.#inputEl();
@@ -2871,61 +2845,46 @@
       if (!entries.length)
         return finish({ consumed: false, rest });
       const remainder = (consumedLength) => typeof this.options.tokenize === "function" ? value : value.slice(consumedLength);
-      const consume = (applied, entry, index, consumedLength, batchCommitEpoch, isCurrent) => {
-        if (!applied) {
-          if (!isCurrent())
-            return { final: true, result: null };
-          return { final: true, result: { consumed: false, rest: remainder(consumedLength) } };
-        }
-        let nextCommitEpoch = batchCommitEpoch;
-        if (applied.outcome) {
-          if (this.#commitEpoch !== applied.outcome.commitEpoch)
-            return { final: true, result: null };
-          nextCommitEpoch = applied.outcome.commitEpoch;
-        } else if (this.#commitEpoch !== batchCommitEpoch) {
-          return { final: true, result: null };
-        }
-        return {
-          final: false,
-          index: index + 1,
-          consumedLength: consumedLength + entry.text.length + entry.sep.length,
-          batchCommitEpoch: nextCommitEpoch
+      let index = 0;
+      let consumedLength = 0;
+      const applyEntry = (entry) => {
+        const isCurrent = this.#creationIntent(input);
+        const applied = this.#applyToken(entry.text, { leaving });
+        const after = (resolution) => {
+          if (!resolution) {
+            if (!isCurrent())
+              return { stop: true, result: null };
+            return { stop: true, result: { consumed: false, rest: remainder(consumedLength) } };
+          }
+          if (resolution.outcome && this.#commitEpoch !== resolution.outcome.commitEpoch) {
+            return { stop: true, result: null };
+          }
+          consumedLength += entry.text.length + entry.sep.length;
+          index++;
+          return { stop: false, result: null };
         };
+        return isThenable(applied) ? applied.then(after) : after(applied);
       };
-      const run = (state) => {
-        while (state.index < entries.length) {
-          if (this.#commitEpoch !== state.batchCommitEpoch)
-            return finish(null);
-          const index = state.index;
-          const entry = entries[index];
-          if (entry.text.trim() && this.#isAtMaxItems()) {
-            return finish({ consumed: false, rest: remainder(state.consumedLength) });
+      const run = () => {
+        try {
+          while (index < entries.length) {
+            const step = applyEntry(entries[index]);
+            if (isThenable(step)) {
+              return step.then((resolution) => resolution.stop ? finish(resolution.result) : run(), (error) => {
+                finish(null);
+                throw error;
+              });
+            }
+            if (step.stop)
+              return finish(step.result);
           }
-          const isCurrent = this.#creationIntent(input);
-          const applied = this.#applyToken(entry.text);
-          const after = (resolution) => {
-            const next = consume(resolution, entry, index, state.consumedLength, state.batchCommitEpoch, isCurrent);
-            return next.final ? finish(next.result) : run(next);
-          };
-          if (isThenable(applied)) {
-            return applied.then(after).catch((error) => {
-              finish(null);
-              throw error;
-            });
-          }
-          const next = consume(applied, entry, index, state.consumedLength, state.batchCommitEpoch, isCurrent);
-          if (next.final)
-            return finish(next.result);
-          state = next;
+          return finish({ consumed: true, rest });
+        } catch (error) {
+          finish(null);
+          throw error;
         }
-        return finish({ consumed: true, rest });
       };
-      try {
-        return run({ index: 0, consumedLength: 0, batchCommitEpoch: this.#commitEpoch });
-      } catch (error) {
-        finish(null);
-        throw error;
-      }
+      return run();
     }
     #tryProcessTokens(value, options = {}) {
       const failure = (error) => {
@@ -2940,11 +2899,11 @@
         return failure(error);
       }
     }
-    #applyToken(text) {
+    #applyToken(text, { leaving = false } = {}) {
       const term = String(text ?? "").trim();
       if (!term)
         return { outcome: null };
-      const outcome = this.#create(term, { input: this.#inputEl(), token: true });
+      const outcome = this.#create(term, { input: this.#inputEl(), token: true, leaving });
       const applied = (resolution) => resolution ? { outcome: resolution } : null;
       return isThenable(outcome) ? outcome.then(applied) : applied(outcome);
     }
@@ -2997,10 +2956,10 @@
       }
       return commitEpoch;
     }
-    #commit(finalize = undefined) {
+    #commit(finalize = undefined, { deferFilter = false } = {}) {
       this.source.removeAttribute("aria-invalid");
       this.#inputEl()?.removeAttribute("aria-invalid");
-      this.#projectValue();
+      this.#projectValue({ deferFilter });
       finalize?.();
       return this.#dispatchNativeValueEvents();
     }
@@ -3171,7 +3130,7 @@
       if (this.isSelect) {
         this.#copyAccessibleName(this.#inputEl());
         mirrorDisabled(this.#inputEl(), this.source.matches(":disabled"));
-        this.#inputEl().readOnly = this.source.hasAttribute("readonly") || this.#creationInputLocked;
+        this.#inputEl().readOnly = this.source.hasAttribute("readonly") || this.#creating;
         const remembered = new Set(this.#selectionOrder);
         for (const option of this.#selectSource().selectedOptions) {
           if (!remembered.has(option)) {
@@ -3187,7 +3146,7 @@
       this.#projectValue();
       return this;
     }
-    #projectValue() {
+    #projectValue({ deferFilter = false } = {}) {
       if (this.mode !== "enhanced")
         return;
       if (this.isSelect) {
@@ -3197,7 +3156,8 @@
           this.#syncSingleLabel();
       }
       this.#query = this.isSelect && !this.isMultiple ? "" : this.#inputEl().value;
-      this.#applyFilter(this.#query);
+      if (!deferFilter)
+        this.#applyFilter(this.#query);
     }
     #syncSingleLabel() {
       const selected = this.#selectSource().selectedOptions[0];
@@ -3272,15 +3232,15 @@
       if (this.isSelect) {
         this.control?.remove();
         this.source.classList.remove("cb-source-hidden");
-        this.#sourceSnapshot?.restore();
-        if (!this.#ownsInput && this.#inputEl() && this.#original.filterInputPlaceholder?.parentNode) {
+        this.#original.sourceSnapshot?.restore();
+        if (this.#inputEl() && this.#original.filterInputPlaceholder?.parentNode) {
           this.#original.filterInputPlaceholder.replaceWith(this.#inputEl());
         }
         this.#inputEl()?.classList.remove("cb-input");
-        this.#inputSnapshot?.restore();
+        this.#original.inputSnapshot?.restore();
       } else {
         this.source.classList.remove("cb-text-control");
-        this.#inputSnapshot?.restore();
+        this.#original.inputSnapshot?.restore();
       }
     }
   }

@@ -317,7 +317,8 @@ box.configure({
 It merges options and rebuilds the engine instance on a microtask, so a
 reference obtained before the rebuild goes stale — read `box.combobox` again
 after the next tick (`await box.whenReady()` is only for an element that has
-not been upgraded yet).
+not been upgraded yet). Conversely, `combobox.options` is a frozen
+construction-time snapshot: never mutate it in place.
 
 Remote results are **temporary suggestions**. They do not immediately become native `<option>` elements.
 
@@ -375,10 +376,8 @@ box.configure({
     // ...
   },
 
-  guards: {
-    async add({ label }) {
-      return confirmDialog(`Add ${label}?`);
-    },
+  async create(label) {
+    return (await confirmDialog(`Add ${label}?`)) ? true : null;
   },
 
   render: {
@@ -533,7 +532,7 @@ The main demo covers:
 * remote loading;
 * custom renderers;
 * selection order;
-* creation guard and application-owned confirmations;
+* creation confirmation and application-owned confirmations;
 * separators;
 * maximum items/results;
 * RTL;

@@ -87,8 +87,11 @@ Three states stay distinct and must not be collapsed into one another:
 
 The observable state is exposed through read-only getters; mutation goes
 through the documented methods (`search`, `setQuery`, `setResults`, `select`,
-`remove`, `move`, …). Assigning `combobox.loading = false` or reaching for the
-lifecycle controller is not part of the API.
+`remove`, `move`, …). The instance, its resolved `options` and the arrays
+exposed by `filteredItems`/`results` are construction-owned and frozen;
+`selectionOrder` is returned as a copy. Reconfiguration is `box.configure()`
+(which rebuilds the engine) or a new imperative instance, never a write to
+`combobox.options`.
 
 - `combobox.loading` is true while a remote `load()` is in flight.
 - `combobox.creating` is true while an async `create()` callback is in flight.
@@ -190,7 +193,7 @@ attribute → option table above is a commitment, not a proposal. The rule:
 
 Consequently these are intentionally **JS-only** and have no `<combo-box>`
 attribute: `create` (function form), `createFilter`, `tokenize`, `load`,
-`shouldLoad`, `filter`, `score`, `sort`, `guards`, `render`, `messages`,
+`shouldLoad`, `filter`, `score`, `sort`, `render`, `messages`,
 `coordinateSpace`, `anchor`, and the `loadMore()` method. `maxItems`/`maxOptions`
 are documented separately: `maxItems` caps selection, `maxOptions` caps rendered
 rows (see Core options above).
@@ -239,8 +242,6 @@ configuration, not application metadata.
   toggleSelected: false,    // multiple only: selected rows stay visible; Enter/click deselects
   labelField: undefined,
   valueField: undefined,
-  guards: {},               // sync/async creation guard: { add }
-
   load: null,
   shouldLoad: null,
   debounce: 200,
@@ -338,7 +339,7 @@ and the keyboard focus ring. Structural rules use `.cb-chips > .cb-chip` so they
 win over a single author class in either stylesheet order; the skin remains
 author-controlled. `cb-chip`, `cb-chip-label` and `cb-chip-remove` remain
 available. Classes are reapplied on every render, including `sync()`, `setOptions()`
-and form reset. Native fallback creates no chips; source values, events, guards
+and form reset. Native fallback creates no chips; source values, events, creation behavior
 and disabled behavior are unchanged, and `dispose()` removes the generated chips.
 
 ### Chip remove geometry
@@ -377,8 +378,8 @@ explicit optimization for layouts where the reference is known to move with
 root-page scrolling. No layout inference is performed. See the
 [`@lekoala/floating` coordinate-space docs](https://github.com/lekoala/floating#coordinate-space).
 
-The value is read once per opening in `show()` and stays frozen for that
-opening; a change while open applies to the next opening. `document`
+The value is part of the construction-time configuration snapshot and is read
+when the picker opens; it stays frozen for that opening. `document`
 coordinates assume an anchor that moves with the page — inside a
 fixed/sticky lineage or a stuck container the picker detaches until
 `autoUpdate()` corrects it. `demo/position-modes.html` compares both modes
@@ -591,13 +592,13 @@ normal `beforeselect`/native commit path, and selecting it is still gated by
 `create`/`createFilter` outside tokenization.
 Only one creation runs at a time. A repeated Enter/Tab/blur (or Add click) while
 creation is pending is ignored rather than queued; issue a fresh intent after
-the operation finishes. Fully local creation is synchronous. When `guards.add`
-or `create()` returns an actual Promise, the interaction input is temporarily
-`readonly`, so typing cannot interleave with preparation. The lock ends when
-preparation ends, before validation, the synchronous commit and native value
-notifications. `create()` and
-`guards.add` are preparation: they may resolve server data or business
-authorization, but the local native mutation is synchronous once they settle.
+the operation finishes. Fully local creation is synchronous. When `create()`
+returns an actual Promise, the interaction input is temporarily `readonly`, so
+typing cannot interleave with preparation. The lock ends when preparation ends,
+before validation, the synchronous commit and native value notifications.
+`create()` is preparation: it may resolve server data, a confirmation or
+business authorization, but the local native mutation is synchronous once it
+settles.
 A successful materialized creation runs a single post-commit search (owned by
 the selection commit), so it triggers one `beforefilter`/`filter` pair and at
 most one remote load, not two.
@@ -652,30 +653,39 @@ create: async (label, { signal }) => {
 }
 ```
 
-## Creation guard
+## Creation authorization and confirmation
 
-`guards.add` gates brand-new creation, returning a boolean or a promise resolving to a boolean:
+`combobox:beforecreate` is the synchronous cancellation point for a brand-new
+typed creation. It runs before the `create()` preparation callback. `createFilter`
+remains the synchronous admissibility rule. An existing native or transient
+match is selected directly: it never runs `beforecreate` or the `create()`
+callback, because nothing is being created.
+
+The create callback owns asynchronous preparation. A falsy result is a
+voluntary refusal and mutates nothing; `true` means the default
+`{ value: label, label }` item; a rejection is an application error surfaced as
+`combobox:createerror` (detail `{ label, error }`).
 
 ```js
-guards: {
-  add: async ({ label }, ctx) => confirmDialog(`Add ${label}?`),
+create: async (label, { signal }) => {
+  if (!(await confirmDialog(`Add ${label}?`))) return null;
+  return true;
 }
 ```
 
-`ctx = { combobox, source, input, signal }`; `input` is the enhanced filter or
-fallback Add input that initiated creation.
+The context is `{ combobox, source, input, signal }`; `input` is the enhanced
+filter or fallback Add input that initiated creation. A user cancelling a
+confirmation dialog resolves `null`/`false`; do not reject for cancellation.
+A callback that settles after `dispose()` mutates nothing and emits no error.
 
-Contract:
+Removal and clearing are synchronous mutations; applications own confirmation and retry flows around
+`combobox:beforeremove`/`combobox:beforeclear`.
 
-- `false` is a **voluntary refusal**: creation is blocked and nothing mutates.
-- A **rejection is an application error**: `combobox:guarderror` (detail `{ guard, error }`) fires and creation is blocked. Do not reject for a user cancelling a dialog — that must resolve `false`.
-- The guard runs on every typed creation pipeline (picker, fallback Add control and separator tokens). Programmatic `select({ value, label })` is an explicit application mutation/external-create seam and never runs it; use `combobox:beforeselect` for a rule covering every addition. `beforecreate`/`beforeselect` still fire (synchronously, cancellable) only after the guard has passed.
-- A guard that settles after `dispose()` mutates nothing and emits no `guarderror`.
-- `guards.add` applies to brand-new items only: an existing match is selected without running it.
-- Removal and clearing have no async guard. They are synchronous mutations; applications own confirmation and retry flows around `combobox:beforeremove`/`combobox:beforeclear`.
-- `createOnBlur` means genuinely leaving the combobox. Blur caused by internal interaction (picker click, adornment, chip removal, clear) never creates, and IME composition also blocks it.
-- Switching tabs or windows does not count as leaving when `document.activeElement`
-  remains inside the combobox, whether the picker is open or closed.
+`createOnBlur` means genuinely leaving the combobox. Blur caused by internal
+interaction (picker click, adornment, chip removal, clear) never creates, and
+IME composition also blocks it. Switching tabs or windows does not count as
+leaving when `document.activeElement` remains inside the combobox, whether the
+picker is open or closed.
 
 ## Separators / tokenization
 
@@ -691,16 +701,16 @@ separators: parseSeparators(",|;"),
 ```
 
 - Separators are **full strings**, matched longest-first (`",|;"` ⇒ `[",", ";"]`); the attribute form is pipe-delimited.
-- Tokens are processed strictly sequentially — `existing → guard → create → select`, never `Promise.all` — and `maxItems` is re-evaluated between tokens (`maxOptions` is unrelated). One batch runs at a time; fully local batches commit synchronously. The interaction input is temporarily `readonly` only while an actual asynchronous guard/create preparation is in flight, so typing cannot interleave or overshoot `maxItems`. A repeated batch intent is ignored rather than queued.
-- A refused token (vetoed selection, guard refusal, `maxItems` reached) is **not consumed**: its text stays in the input along with the unprocessed remainder.
+- Tokens are processed strictly sequentially — existing-match resolution, then creation/selection — never `Promise.all` — and `maxItems` is re-evaluated between tokens (`maxOptions` is unrelated). One batch runs at a time; fully local batches commit synchronously. The interaction input is temporarily `readonly` only while an actual asynchronous `create()` preparation is in flight, so typing cannot interleave or overshoot `maxItems`. A repeated batch intent is ignored rather than queued.
+- A refused token (vetoed selection, falsy creation result, `maxItems` reached) is **not consumed**: its text stays in the input along with the unprocessed remainder.
 - A public value mutation started from a native value notification after a successful token ends the batch's authority; the newer mutation owns the input and the unprocessed tokens are not consumed by the stale batch.
 - With a custom `tokenize`, a partial refusal preserves the **entire original batch**,
   including already-accepted tokens: the callback may transform tokens and supplies
   no source offsets for a lossless partial cut. Accepted choices remain selected.
   On success, `rest` stays in the input even after Enter, Tab or blur finalization.
 - Existing terms resolve to the first enabled, unselected match in multiple mode; an already-selected match is an idempotent success when no further match is available. A disabled-only match is refused without creating a duplicate, and its text stays editable (including in native fallback).
-- The match is re-checked after the asynchronous `guards.add`/`create` steps: if a matching option appeared natively meanwhile (external `addOption()`, `sync()`), that option is selected instead of materializing a twin, and no `combobox:create` is emitted.
-- Unexpected token-batch failures (for example a throwing custom tokenizer) emit `combobox:tokenerror` with `{ combobox, error }`. Later input batches still run. Guard and creation failures retain their dedicated `guarderror`/`createerror` events.
+- The match is re-checked after asynchronous `create()` preparation: if a matching option appeared natively meanwhile (external `addOption()`, `sync()`), that option is selected instead of materializing a twin, and no `combobox:create` is emitted.
+- Unexpected token-batch failures (for example a throwing custom tokenizer) emit `combobox:tokenerror` with `{ combobox, error }`. Later input batches still run. Creation failures retain their dedicated `createerror` event.
 - A trailing incomplete token stays in the input.
 - Empty separator segments consume their separators without creating options,
   including at `maxItems`; a refusal keeps the exact unprocessed tail.
@@ -751,7 +761,7 @@ Navigation keys always operate on the filtered, rendered window (`maxOptions`), 
 
 ### Chips (multiple)
 
-- `ArrowLeft` on an empty search focuses the last chip; `Backspace` on an empty search removes the last selected entry through the normal guarded/`beforeremove` path.
+- `ArrowLeft` on an empty search focuses the last chip; `Backspace` on an empty search removes the last selected entry through the normal synchronous `beforeremove` path.
 - On a focused chip: `ArrowLeft`/`ArrowRight` move between chips, `Home`/`End` jump to first/last, and moving past the last returns to the search input.
 - `Delete` / `Backspace` on a focused chip removes it and refocuses the neighbor (or the input when the list empties); `Escape` returns to the search input.
 - Removal never changes picker visibility (closed stays closed, open stays open) and never counts as a search intent: no `beforefilter`/`filter`, no remote `load`. Focus moves only because the removed chip disappears.
@@ -812,8 +822,8 @@ toggle. Reaching `maxItems` never blocks a deselection; it only blocks additions
   selecting an existing option, a transient result, or a freshly created option
   all fire the cancellable gate before any native mutation. Vetoing a creation
   leaves zero local side effects (no catalogue entry, no selection); a single
-  rule on `combobox:beforeselect` therefore covers every addition. `guards.add`
-  still runs only for brand-new items, before `combobox:beforecreate`.
+  rule on `combobox:beforeselect` therefore covers every addition. Creation
+  preparation runs only for brand-new items, after `combobox:beforecreate`.
 - `remove(valueOrOption)` takes an exact `<option>` (e.g. the one behind a chip) or a
   string (the first selected occurrence in the current order).
 - `addOption()` always appends a new native option — it never dedupes by `value` — unless
@@ -911,7 +921,7 @@ lifecycle/value events live on the source element.
 | `filter` | interaction input | yes | no |
 | `combobox:*` (all others) | source element | yes | see below |
 
-All cancellable events are synchronous, cancellation-only decision points. Mutating the component, starting a search or changing native state from inside a `before*` listener is unsupported rather than a second mutation authority. The one intentional exception is a cancelled `beforefilter`: cancellation transfers filtering to the application, which may provide results with `setResults()` and apply them with `applyFilter()`.
+All cancellable events are synchronous, cancellation-only decision points. Mutating the component, starting a search or changing native state from inside a `before*` listener is unsupported rather than a second mutation authority. The one intentional exception is a cancelled `beforefilter`: cancellation transfers filtering to the application, which may provide results with `setResults()` and apply them with `applyFilter()`. A value commit is not itself a search: its final state is still projected once, while cancellation suppresses the search notification/opening side effects and preserves the application-owned result store.
 
 A completed-operation notification (`combobox:select`, `combobox:create`, `combobox:remove`, `combobox:clear`, `combobox:reorder`) fires after the operation's local commit and value projection. Native `input`/`change` are the operation's final authority boundary: picker visibility, query cleanup, active-row restoration and creation-input cleanup belonging to that mutation are already final before they dispatch. A stale asynchronous preparation emits no notification.
 
@@ -966,7 +976,6 @@ combobox:clear
 combobox:beforecreate  cancellable
 combobox:create
 combobox:createerror
-combobox:guarderror     detail { guard, error }
 combobox:tokenerror     detail { combobox, error }
 ```
 
@@ -1020,7 +1029,7 @@ Do not return trusted raw HTML strings as an implicit rendering mode. If an appl
 
 Resolved during design; kept as an audit trail:
 
-- async creation guard: `guards: { add }` — `false` refuses, rejected promises surface via `combobox:guarderror`; removal/clearing use synchronous `before*` cancellation plus application-owned confirmation;
+- asynchronous creation confirmation lives in `create()` itself — a falsy result refuses, rejected promises surface via `combobox:createerror`; removal/clearing use synchronous `before*` cancellation plus application-owned confirmation;
 - tokenizer: separators splitter + optional `tokenize` seam, sequential token consumption, IME-safe;
 - `maxOptions` (rendered) vs `maxItems` (selected): independent options;
 - `closeOnSelect` defaults (single closes, multiple stays open) and `autoselectFirst` (default `false`: selection requires ArrowDown);
