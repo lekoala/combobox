@@ -2534,11 +2534,15 @@
       const finalize = fallback && !token ? () => {
         input.value = "";
         input.focus();
+      } : !fallback && !token && this.isMultiple && this.#suppressReopen ? () => {
+        input.value = "";
+        this.refresh();
+        this.hide();
       } : undefined;
       const createdFinalize = !fallback && !token ? () => {
-        input.value = "";
         if (this.isMultiple && this.#suppressReopen)
-          this.refresh();
+          return;
+        input.value = "";
       } : undefined;
       const operation = () => {
         if (!isCurrent())
@@ -2582,11 +2586,13 @@
         };
         return isThenable(created) ? created.then(outcome) : outcome(created);
       };
-      const result = this.#serializeCreation(operation, input);
+      const result = this.#serializeCreation(operation);
       const finish = (outcome) => {
         if (!outcome)
           return null;
         if (outcome.kind === "idempotent") {
+          if (token)
+            return outcome;
           input.value = "";
           if (!this.#suppressReopen) {
             if (this.isMultiple)
@@ -2626,7 +2632,7 @@
           input.readOnly = this.#isReadonly();
       };
     }
-    #serializeCreation(operation, input) {
+    #serializeCreation(operation) {
       if (this.#creationActive || !this.#alive())
         return null;
       this.#creationActive = true;
@@ -2641,35 +2647,55 @@
         this.#creationActive = false;
         return result;
       }
-      const unlock = this.#lockInteractionInput(input);
       return result.then((value) => {
         this.#creationActive = false;
-        unlock();
         return value;
       }, (error) => {
         this.#creationActive = false;
-        unlock();
         throw error;
       });
     }
     #runCreation(label, input, { fallback = false, token = false, finalize = undefined, createdFinalize = undefined } = {}) {
       const isCurrent = this.#creationIntent(input);
+      let unlockInput = null;
+      const lockInput = () => {
+        if (unlockInput || !this.#alive())
+          return;
+        unlockInput = this.#lockInteractionInput(input);
+      };
+      const releaseInput = () => {
+        const unlock = unlockInput;
+        unlockInput = null;
+        unlock?.();
+      };
+      const finishCreated = (result) => {
+        releaseInput();
+        return this.#finishCreatedResult(label, result, isCurrent, {
+          token,
+          finalize,
+          createdFinalize
+        });
+      };
+      const fail = (error) => {
+        releaseInput();
+        return this.#creationError(label, error);
+      };
       const guard = this.#runGuard("add", { label }, input);
       const afterGuard = (verdict) => {
-        if (!verdict.ok || !isCurrent())
+        if (!verdict.ok || !isCurrent()) {
+          releaseInput();
           return null;
+        }
         const before = emit(this.source, "combobox:beforecreate", {
           combobox: this,
           label
         }, { cancelable: true });
-        if (before.defaultPrevented || !this.#alive())
+        if (before.defaultPrevented || !this.#alive()) {
+          releaseInput();
           return null;
+        }
         if (typeof this.options.create !== "function") {
-          return this.#finishCreatedResult(label, { value: label, label }, isCurrent, {
-            token,
-            finalize,
-            createdFinalize
-          });
+          return finishCreated({ value: label, label });
         }
         let result;
         try {
@@ -2681,15 +2707,12 @@
             ...fallback ? { fallback: true } : {}
           });
         } catch (error) {
-          return this.#creationError(label, error);
+          return fail(error);
         }
         if (!isThenable(result)) {
-          return this.#finishCreatedResult(label, result, isCurrent, {
-            token,
-            finalize,
-            createdFinalize
-          });
+          return finishCreated(result);
         }
+        lockInput();
         this.#creating = true;
         if (!fallback)
           this.#renderLoading();
@@ -2700,17 +2723,16 @@
         };
         return result.then((created) => {
           settle();
-          return this.#finishCreatedResult(label, created, isCurrent, {
-            token,
-            finalize,
-            createdFinalize
-          });
+          return finishCreated(created);
         }, (error) => {
           settle();
-          return this.#creationError(label, error);
+          return fail(error);
         });
       };
-      return isThenable(guard) ? guard.then(afterGuard) : afterGuard(guard);
+      if (!isThenable(guard))
+        return afterGuard(guard);
+      lockInput();
+      return guard.then(afterGuard);
     }
     #creationError(label, error) {
       if (error?.name !== "AbortError" && this.#alive())
@@ -2886,7 +2908,7 @@
             return next.final ? finish(next.result) : run(next);
           };
           if (isThenable(applied)) {
-            return applied.then(after, (error) => {
+            return applied.then(after).catch((error) => {
               finish(null);
               throw error;
             });
@@ -3035,7 +3057,7 @@
       return this.#removeOption(option);
     }
     #removeOption(option, { finalize = undefined } = {}) {
-      if (!this.#isRemovable(option))
+      if (this.#resetPending || !this.#alive() || !this.#isRemovable(option))
         return false;
       const item = optionToItem(option);
       const before = emit(this.source, "combobox:beforeremove", { combobox: this, item }, { cancelable: true });
@@ -3193,6 +3215,7 @@
       if (before.defaultPrevented || !this.#alive() || this.#resetPending)
         return false;
       this.#picker.open(this.options.coordinateSpace === "document" ? "document" : "viewport", this.#inputEl());
+      this.#inputEl().setAttribute("aria-expanded", "true");
       openCombobox = this;
       return true;
     }
@@ -3208,6 +3231,7 @@
         return false;
       this.#closeEpoch++;
       this.#picker?.close();
+      this.#inputEl().setAttribute("aria-expanded", "false");
       if (openCombobox === this)
         openCombobox = null;
       return true;
