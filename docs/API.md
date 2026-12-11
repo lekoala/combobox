@@ -657,9 +657,11 @@ create: async (label, { signal }) => {
 
 `combobox:beforecreate` is the synchronous cancellation point for a brand-new
 typed creation. It runs before the `create()` preparation callback. `createFilter`
-remains the synchronous admissibility rule. An existing native or transient
-match is selected directly: it never runs `beforecreate` or the `create()`
-callback, because nothing is being created.
+remains the synchronous admissibility rule. An existing native match is
+selected directly: it never runs `beforecreate` or the `create()` callback,
+because nothing is being created. A transient result is selected directly only
+when its row is active; a typed label that merely matches it otherwise runs
+`beforecreate` and `create()`.
 
 The create callback owns asynchronous preparation. A falsy result is a
 voluntary refusal and mutates nothing; `true` means the default

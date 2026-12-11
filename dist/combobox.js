@@ -1115,7 +1115,7 @@
     #picker = null;
     #abortController = new AbortController;
     #activeIndex = -1;
-    #filteredItems = [];
+    #filteredItems = Object.freeze([]);
     #results = null;
     #selectionOrder = [];
     #nextCursor = null;
@@ -2862,16 +2862,26 @@
       const remainder = (consumedLength) => typeof this.options.tokenize === "function" ? value : value.slice(consumedLength);
       let index = 0;
       let consumedLength = 0;
+      let batchCommitEpoch = this.#commitEpoch;
+      const batchEditEpoch = this.#editEpoch;
+      const batchInputValue = input.value;
+      const batchIsCurrent = () => this.#alive() && !this.#resetPending && this.#commitEpoch === batchCommitEpoch && this.#editEpoch === batchEditEpoch && input.value === batchInputValue;
       const applyEntry = (entry) => {
+        if (!batchIsCurrent())
+          return { stop: true, result: null };
         const isCurrent = this.#creationIntent(input);
         const applied = this.#applyToken(entry.text, { leaving });
         const after = (resolution) => {
           if (!resolution) {
-            if (!isCurrent())
+            if (!batchIsCurrent() || !isCurrent())
               return { stop: true, result: null };
             return { stop: true, result: { consumed: false, rest: remainder(consumedLength) } };
           }
-          if (resolution.outcome && this.#commitEpoch !== resolution.outcome.commitEpoch) {
+          if (resolution.outcome) {
+            if (this.#commitEpoch !== resolution.outcome.commitEpoch)
+              return { stop: true, result: null };
+            batchCommitEpoch = resolution.outcome.commitEpoch;
+          } else if (!batchIsCurrent()) {
             return { stop: true, result: null };
           }
           consumedLength += entry.text.length + entry.sep.length;

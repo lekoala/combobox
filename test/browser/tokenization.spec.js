@@ -688,6 +688,51 @@ test.describe("Single-flight and vetoed tokens", () => {
     expect(state).toEqual({ text: "A,B,C,", selected: [], options: ["A"] });
   });
 
+  test("a clear committed between async token continuations ends the batch authority", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), MODERN);
+    const state = await page.evaluate(async () => {
+      const tick = (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms));
+      const form = document.createElement("form");
+      form.innerHTML = `<select name="choice" multiple></select>`;
+      document.body.append(form);
+      const select = form.querySelector("select");
+      const combo = Combobox.getOrCreateInstance(select, {
+        create: (label) => Promise.resolve({ value: label, label }),
+        separators: [","],
+      });
+      let reentered = false;
+      select.addEventListener("change", () => {
+        if (reentered) return;
+        reentered = true;
+        // Alpha's commit finishes several Promise reactions before the batch
+        // resumes beta. Land the public clear exactly in that gap: scheduling
+        // it earlier is absorbed by alpha's own epoch check, scheduling it
+        // later starts beta first.
+        const scheduleClear = (remaining) => {
+          if (!remaining) {
+            combo.clear();
+            return;
+          }
+          queueMicrotask(() => scheduleClear(remaining - 1));
+        };
+        scheduleClear(5);
+      });
+      combo.input.value = "A,B,C,";
+      combo.input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      await tick();
+      const result = {
+        text: combo.input.value,
+        selected: combo.getSelectedValues(),
+        options: [...select.options].map((option) => option.value),
+      };
+      combo.dispose();
+      form.remove();
+      return result;
+    });
+
+    expect(state).toEqual({ text: "A,B,C,", selected: [], options: ["A"] });
+  });
+
   test("closing the picker while a token batch is pending is not superseded by its final search", async ({
     page,
   }) => {

@@ -540,7 +540,10 @@ picker transition (search, close or exact active-row restoration) before the
 native notifications; no `hide`, `search`, `restorePosition` or query cleanup
 belonging to that operation is allowed after them. The fallback Add control
 shares this primitive and only owns its own input cleanup. Tokens are strictly
-sequential within one batch; they are not queued across batches.
+sequential within one batch; they are not queued across batches. An asynchronous
+batch carries its original typed intent plus the commit epoch produced by its
+latest token: a selection, clear, edit or reset between two asynchronous
+continuations ends the batch instead of becoming its new baseline.
 
 ## 11. Fallback policy
 

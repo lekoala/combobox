@@ -525,7 +525,7 @@ export class Combobox {
   #activeIndex = -1;
 
   /** @type {readonly import("./helpers.js").ComboboxItem[]} */
-  #filteredItems = [];
+  #filteredItems = Object.freeze([]);
 
   /** @type {readonly import("./helpers.js").ComboboxItem[] | null} */
   #results = null;
@@ -3400,22 +3400,39 @@ export class Combobox {
       typeof this.options.tokenize === "function" ? value : value.slice(consumedLength);
     let index = 0;
     let consumedLength = 0;
+    let batchCommitEpoch = this.#commitEpoch;
+    const batchEditEpoch = this.#editEpoch;
+    const batchInputValue = input.value;
+    // A batch may suspend between two tokens. The authority captured when the
+    // next token starts cannot be the batch authority: it would adopt an
+    // intervening clear, selection or input write as its new baseline. Only
+    // commits produced by the batch itself advance batchCommitEpoch.
+    const batchIsCurrent = () =>
+      this.#alive() &&
+      !this.#resetPending &&
+      this.#commitEpoch === batchCommitEpoch &&
+      this.#editEpoch === batchEditEpoch &&
+      input.value === batchInputValue;
 
     const applyEntry = (/** @type {{ text: string, sep: string }} */ entry) => {
+      if (!batchIsCurrent()) return { stop: true, result: null };
       const isCurrent = this.#creationIntent(input);
       const applied = this.#applyToken(entry.text, { leaving });
       const after = (/** @type {{ outcome: CreationOutcome | null } | null} */ resolution) => {
         if (!resolution) {
           // A refused token keeps its text only while the batch still owns the
           // input. A newer public mutation invalidates the whole stale batch.
-          if (!isCurrent()) return { stop: true, result: null };
+          if (!batchIsCurrent() || !isCurrent()) return { stop: true, result: null };
           return { stop: true, result: { consumed: false, rest: remainder(consumedLength) } };
         }
         // The token reports exactly the commit it produced. A newer commit
         // after its notifications ends the batch instead of being absorbed as
-        // part of the original paste intent. Empty tokens produce no commit;
-        // they cannot interleave foreign work by themselves.
-        if (resolution.outcome && this.#commitEpoch !== resolution.outcome.commitEpoch) {
+        // part of the original paste intent. Empty/idempotent tokens produce
+        // no commit, so the unchanged batch epoch must still be authoritative.
+        if (resolution.outcome) {
+          if (this.#commitEpoch !== resolution.outcome.commitEpoch) return { stop: true, result: null };
+          batchCommitEpoch = resolution.outcome.commitEpoch;
+        } else if (!batchIsCurrent()) {
           return { stop: true, result: null };
         }
         consumedLength += entry.text.length + entry.sep.length;

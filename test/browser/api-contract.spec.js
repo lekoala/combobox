@@ -30,6 +30,26 @@ test.describe("Public instance surface", () => {
     expect(state.tokenQueue).toBeUndefined();
   });
 
+  test("fallback exposes a frozen initial filtered collection", async ({ page }) => {
+    const state = await page.evaluate(() => {
+      const form = document.createElement("form");
+      form.innerHTML = `<select name="choice"><option value="a">A</option></select>`;
+      document.body.append(form);
+      const select = form.querySelector("select");
+      const combo = Combobox.getOrCreateInstance(select, { mode: "fallback" });
+      const result = {
+        mode: combo.mode,
+        filteredFrozen: Object.isFrozen(combo.filteredItems),
+        filteredLength: combo.filteredItems.length,
+      };
+      combo.dispose();
+      form.remove();
+      return result;
+    });
+
+    expect(state).toEqual({ mode: "fallback", filteredFrozen: true, filteredLength: 0 });
+  });
+
   test("configuration and exposed collections are owned by the instance", async ({ page }) => {
     test.skip(!(await modernSupported(page)), MODERN);
     const state = await page.evaluate(() => {
