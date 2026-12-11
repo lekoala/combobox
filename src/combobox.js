@@ -70,6 +70,7 @@ import {
  * @property {boolean} committed
  * @property {number} commitEpoch
  * @property {"vetoed" | "ineligible" | "capped" | "disposed"} [blockedBy]
+ * @property {HTMLOptionElement | null} [option] The exact option committed for a select-backed mutation
  */
 
 /**
@@ -2804,7 +2805,7 @@ export class Combobox {
    * Materialization happens only after `beforeselect` allowed the operation,
    * so cancellation has zero catalogue or value side effects. Creation routes
    * through here as well, so a `beforeselect` veto blocks the selection of a
-   * freshly created option (the caller drops the just-added node again).
+   * freshly created option before it exists in the native catalogue.
    * @param {import("./helpers.js").ComboboxItem} item
    * @param {HTMLOptionElement | null} option Exact option to select, or null
    *   to materialize one after the gate (select-backed only)
@@ -2902,11 +2903,11 @@ export class Combobox {
     // the instance or start a newer commit. The native commit already happened,
     // so the operation still reports success with its *own* epoch, but a dead
     // engine must not emit or touch its observer.
-    if (!this.#alive()) return { committed: true, commitEpoch };
+    if (!this.#alive()) return { committed: true, commitEpoch, option };
     emit(this.source, "combobox:select", { combobox: this, item });
     // A combobox:select handler may dispose synchronously too.
-    if (!this.#alive()) return { committed: true, commitEpoch };
-    return { committed: true, commitEpoch };
+    if (!this.#alive()) return { committed: true, commitEpoch, option };
+    return { committed: true, commitEpoch, option };
   }
 
   /**
@@ -2920,7 +2921,7 @@ export class Combobox {
    *   → existing match (already selected: idempotent success; otherwise select)
    *   → canCreate → guards.add → combobox:beforecreate → async create
    *   → revalidate (alive, intent, maxItems, match appeared meanwhile)
-   *   → addOption → combobox:beforeselect → native commit → events/UI cleanup
+   *   → combobox:beforeselect → materialize → native commit → events/UI cleanup
    *
    * An existing match that is already selected consumes the text without any
    * value event, and `maxItems` never turns that idempotent success into a
@@ -3194,34 +3195,25 @@ export class Combobox {
     }
     if (this.#isAtMaxItems()) return null;
 
-    // Materialize unselected, then run the shared selection commit so a
-    // `combobox:beforeselect` veto blocks the selection. A vetoed creation
-    // leaves zero local side effects: the just-added node is removed again
-    // (a fresh node in an empty single-select would otherwise stay selected
-    // through the platform's first-option rule).
-    // A create() result without a usable value cannot materialize: addOption()
-    // throws TypeError, which is surfaced like any other creation failure
-    // rather than leaking as an unhandled rejection on an interaction path.
-    let option;
+    // Validate without mutating. The shared selection commit materializes the
+    // option only after `combobox:beforeselect` authorizes the operation, so a
+    // vetoed creation has zero catalogue or value side effects by construction.
+    /** @type {import("./helpers.js").ComboboxItem} */
+    let candidate;
     try {
-      option = this.#addOptionNode(created);
+      candidate = this.#validateOptionItem(created);
     } catch (error) {
       emit(this.source, "combobox:createerror", { combobox: this, label, error });
       return null;
     }
-    if (!option) return null;
-    const selection = this.#commitItemSelection(option, created, { keepQuery: token });
-    if (!selection.committed) {
-      // A veto, an ineligible candidate or a cap must leave no trace.
-      option.remove();
-      return null;
-    }
+    const selection = this.#commitItemSelection(null, candidate, { keepQuery: token });
+    if (!selection.committed) return null;
     // A native change handler may have disposed the instance. The native
     // commit stands, but no creation event belongs to a dead engine.
-    if (!this.#alive()) return null;
+    if (!this.#alive() || !selection.option) return null;
     const item = /** @type {import("./helpers.js").ComboboxItem & { option: HTMLOptionElement }} */ ({
-      ...created,
-      option,
+      ...candidate,
+      option: selection.option,
       selected: true,
     });
     return { item, commitEpoch: selection.commitEpoch, materialized: true };
@@ -3351,10 +3343,15 @@ export class Combobox {
       if (!entries.length) return { consumed: false, rest };
 
       let consumedLength = 0;
+      // The batch may advance the commit authority through its own token
+      // commits only. Any other epoch means an application mutation observed
+      // a token notification and now owns the remainder.
+      let batchCommitEpoch = this.#commitEpoch;
       // A custom tokenizer may transform or unquote tokens. Without source
       // offsets, retaining the original batch on refusal is the only lossless
       // fallback; slicing by transformed token lengths corrupts authored text.
       for (let index = 0; index < entries.length; index++) {
+        if (this.#commitEpoch !== batchCommitEpoch) return null;
         const entry = entries[index];
         if (entry.text.trim() && this.#isAtMaxItems()) {
           return {
@@ -3363,7 +3360,8 @@ export class Combobox {
           };
         }
         const isCurrent = this.#creationIntent(input);
-        if (!(await this.#applyToken(entry.text))) {
+        const applied = await this.#applyToken(entry.text);
+        if (!applied) {
           // A refused token keeps its text only while the batch still owns the
           // input. A newer public mutation invalidates the whole stale batch.
           if (!isCurrent()) return null;
@@ -3371,6 +3369,15 @@ export class Combobox {
             consumed: false,
             rest: typeof this.options.tokenize === "function" ? value : value.slice(consumedLength),
           };
+        }
+        if (applied.outcome) {
+          // The token reports exactly the commit it produced. A newer commit
+          // after its notifications ends the batch instead of being absorbed
+          // as part of the original paste intent.
+          if (this.#commitEpoch !== applied.outcome.commitEpoch) return null;
+          batchCommitEpoch = applied.outcome.commitEpoch;
+        } else if (this.#commitEpoch !== batchCommitEpoch) {
+          return null;
         }
         consumedLength += entry.text.length + entry.sep.length;
       }
@@ -3398,18 +3405,18 @@ export class Combobox {
     }
   }
 
-  /** Apply one token through the shared creation pipeline. A refused
-   * selection is not consumed: the token text stays in the input. An
-   * already-selected option is a no-op success and is consumed. */
   /**
+   * Apply one token through the shared creation pipeline. A refused selection
+   * is not consumed: the token text stays in the input. An already-selected
+   * option is a no-op success and is consumed.
    * @param {string | null | undefined} text
-   * @returns {Promise<boolean>}
+   * @returns {Promise<{ outcome: CreationOutcome | null } | null>}
    */
   async #applyToken(text) {
     const term = String(text ?? "").trim();
-    if (!term) return true;
+    if (!term) return { outcome: null };
     const outcome = await this.#create(term, { input: this.#inputEl(), token: true });
-    return outcome !== null;
+    return outcome ? { outcome } : null;
   }
 
   async #handleTokenInput() {
@@ -3509,15 +3516,24 @@ export class Combobox {
    */
   #addOptionNode(rawItem, { selected = false } = {}) {
     if (!this.isSelect) throw new TypeError("addOption() is only available for select-backed comboboxes");
+    const item = this.#validateOptionItem(rawItem);
+    const option = appendCatalogOption(this, item, { selected });
+    if (selected) this.#rememberSelection(option);
+    return option;
+  }
+
+  /**
+   * Validate a canonical catalogue item without mutating the select.
+   * @param {*} rawItem
+   * @returns {import("./helpers.js").ComboboxItem}
+   */
+  #validateOptionItem(rawItem) {
     const item = toItem(rawItem, this.#fields());
     if (!item) throw new TypeError("Option requires a value");
     // `""` is a legitimate value only when allowEmptyOption admits it; the
     // empty-placeholder convention stays the single-select default otherwise.
     if (item.value === "" && !this.options.allowEmptyOption) throw new TypeError("Option requires a value");
-
-    const option = appendCatalogOption(this, item, { selected });
-    if (selected) this.#rememberSelection(option);
-    return option;
+    return item;
   }
 
   /**

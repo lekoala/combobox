@@ -23,6 +23,10 @@ export type SelectionCommit = {
     committed: boolean;
     commitEpoch: number;
     blockedBy?: "vetoed" | "ineligible" | "capped" | "disposed";
+    /**
+     * The exact option committed for a select-backed mutation
+     */
+    option?: HTMLOptionElement | null;
 };
 export type CreationOutcome = {
     option: HTMLOptionElement | null;

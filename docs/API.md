@@ -688,6 +688,7 @@ separators: parseSeparators(",|;"),
 - Separators are **full strings**, matched longest-first (`",|;"` ⇒ `[",", ";"]`); the attribute form is pipe-delimited.
 - Tokens are processed strictly sequentially — `existing → guard → create → select`, never `Promise.all` — and `maxItems` is re-evaluated between tokens (`maxOptions` is unrelated). One batch runs at a time; the interaction input is temporarily `readonly` while it runs, so typing cannot interleave or overshoot `maxItems`. A repeated batch intent is ignored rather than queued.
 - A refused token (vetoed selection, guard refusal, `maxItems` reached) is **not consumed**: its text stays in the input along with the unprocessed remainder.
+- A public value mutation started from a native value notification after a successful token ends the batch's authority; the newer mutation owns the input and the unprocessed tokens are not consumed by the stale batch.
 - With a custom `tokenize`, a partial refusal preserves the **entire original batch**,
   including already-accepted tokens: the callback may transform tokens and supplies
   no source offsets for a lossless partial cut. Accepted choices remain selected.

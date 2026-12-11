@@ -473,7 +473,7 @@ eligibility (Enter/Tab/create row/createOnBlur: #mayConsume)
 → combobox:beforecreate (synchronous, cancellation-only)
 → async create() preparation
 → revalidate (alive, intent, maxItems, option appeared meanwhile)
-→ synchronous local commit: materialize → beforeselect → native value → project
+→ synchronous local commit: beforeselect → materialize → native value → project
 → interaction cleanup
 → combobox:select / combobox:create notifications
 → release the interaction lock

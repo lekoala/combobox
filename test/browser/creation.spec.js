@@ -717,6 +717,36 @@ test.describe("Creation vetoes", () => {
     expect(state.selected).toEqual([]);
   });
 
+  test("beforeselect observes no created catalogue option before authorization", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), MODERN);
+    const state = await page.evaluate(async () => {
+      const tick = () => new Promise((resolve) => setTimeout(resolve, 30));
+      const form = document.createElement("form");
+      form.innerHTML = `<select name="choice" multiple></select>`;
+      document.body.append(form);
+      const select = form.querySelector("select");
+      const combo = Combobox.getOrCreateInstance(select, { create: true });
+      let presentDuringGate = null;
+      select.addEventListener("combobox:beforeselect", (event) => {
+        presentDuringGate = [...select.options].some((option) => option.value === "New");
+        event.preventDefault();
+      });
+      await combo.setQuery("New");
+      combo.input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await tick();
+      const result = {
+        presentDuringGate,
+        count: select.options.length,
+        selected: combo.getSelectedValues(),
+      };
+      combo.dispose();
+      form.remove();
+      return result;
+    });
+
+    expect(state).toEqual({ presentDuringGate: false, count: 0, selected: [] });
+  });
+
   test("createOnBlur keeps the typed text when creation is refused", async ({ page }) => {
     test.skip(!(await modernSupported(page)), MODERN);
     const state = await page.evaluate(async () => {

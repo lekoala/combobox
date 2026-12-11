@@ -578,6 +578,72 @@ test.describe("Single-flight and vetoed tokens", () => {
     expect(state).toEqual({ text: "", selected: ["x"], options: ["x"] });
   });
 
+  test("a selection started after a successful token ends the batch authority", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), MODERN);
+    const state = await page.evaluate(async () => {
+      const tick = (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms));
+      const form = document.createElement("form");
+      form.innerHTML = `<select name="choice" multiple><option value="x">Existing</option></select>`;
+      document.body.append(form);
+      const select = form.querySelector("select");
+      const combo = Combobox.getOrCreateInstance(select, { create: true, separators: [","] });
+      let reentered = false;
+      select.addEventListener("change", () => {
+        if (reentered) return;
+        reentered = true;
+        combo.select("x");
+      });
+      combo.input.value = "A,B,C,";
+      combo.input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      await tick();
+      const result = {
+        text: combo.input.value,
+        selected: combo.getSelectedValues(),
+        options: [...select.options].map((option) => option.value),
+      };
+      combo.dispose();
+      form.remove();
+      return result;
+    });
+
+    expect(state.selected).toEqual(expect.arrayContaining(["A", "x"]));
+    expect(state.options).toEqual(expect.arrayContaining(["A", "x"]));
+    expect(state.options).not.toContain("B");
+    expect(state.options).not.toContain("C");
+    expect(state.text).toBe("");
+  });
+
+  test("a clear started after a successful token ends the batch authority", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), MODERN);
+    const state = await page.evaluate(async () => {
+      const tick = (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms));
+      const form = document.createElement("form");
+      form.innerHTML = `<select name="choice" multiple></select>`;
+      document.body.append(form);
+      const select = form.querySelector("select");
+      const combo = Combobox.getOrCreateInstance(select, { create: true, separators: [","] });
+      let reentered = false;
+      select.addEventListener("change", () => {
+        if (reentered) return;
+        reentered = true;
+        void combo.clear();
+      });
+      combo.input.value = "A,B,C,";
+      combo.input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      await tick();
+      const result = {
+        text: combo.input.value,
+        selected: combo.getSelectedValues(),
+        options: [...select.options].map((option) => option.value),
+      };
+      combo.dispose();
+      form.remove();
+      return result;
+    });
+
+    expect(state).toEqual({ text: "A,B,C,", selected: [], options: ["A"] });
+  });
+
   test("closing the picker while a token batch is pending is not superseded by its final search", async ({
     page,
   }) => {

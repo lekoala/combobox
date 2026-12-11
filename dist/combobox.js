@@ -2523,11 +2523,11 @@
         this.hide();
       }
       if (!this.#alive())
-        return { committed: true, commitEpoch };
+        return { committed: true, commitEpoch, option };
       emit(this.source, "combobox:select", { combobox: this, item });
       if (!this.#alive())
-        return { committed: true, commitEpoch };
-      return { committed: true, commitEpoch };
+        return { committed: true, commitEpoch, option };
+      return { committed: true, commitEpoch, option };
     }
     async#create(label, { input = this.#inputEl(), token = false, fallback = false } = {}) {
       const term = String(label ?? "").trim();
@@ -2719,25 +2719,21 @@
       }
       if (this.#isAtMaxItems())
         return null;
-      let option;
+      let candidate;
       try {
-        option = this.#addOptionNode(created);
+        candidate = this.#validateOptionItem(created);
       } catch (error) {
         emit(this.source, "combobox:createerror", { combobox: this, label, error });
         return null;
       }
-      if (!option)
+      const selection = this.#commitItemSelection(null, candidate, { keepQuery: token });
+      if (!selection.committed)
         return null;
-      const selection = this.#commitItemSelection(option, created, { keepQuery: token });
-      if (!selection.committed) {
-        option.remove();
-        return null;
-      }
-      if (!this.#alive())
+      if (!this.#alive() || !selection.option)
         return null;
       const item = {
-        ...created,
-        option,
+        ...candidate,
+        option: selection.option,
         selected: true
       };
       return { item, commitEpoch: selection.commitEpoch, materialized: true };
@@ -2816,7 +2812,10 @@
         if (!entries.length)
           return { consumed: false, rest };
         let consumedLength = 0;
+        let batchCommitEpoch = this.#commitEpoch;
         for (let index = 0;index < entries.length; index++) {
+          if (this.#commitEpoch !== batchCommitEpoch)
+            return null;
           const entry = entries[index];
           if (entry.text.trim() && this.#isAtMaxItems()) {
             return {
@@ -2825,13 +2824,21 @@
             };
           }
           const isCurrent = this.#creationIntent(input);
-          if (!await this.#applyToken(entry.text)) {
+          const applied = await this.#applyToken(entry.text);
+          if (!applied) {
             if (!isCurrent())
               return null;
             return {
               consumed: false,
               rest: typeof this.options.tokenize === "function" ? value : value.slice(consumedLength)
             };
+          }
+          if (applied.outcome) {
+            if (this.#commitEpoch !== applied.outcome.commitEpoch)
+              return null;
+            batchCommitEpoch = applied.outcome.commitEpoch;
+          } else if (this.#commitEpoch !== batchCommitEpoch) {
+            return null;
           }
           consumedLength += entry.text.length + entry.sep.length;
         }
@@ -2853,9 +2860,9 @@
     async#applyToken(text) {
       const term = String(text ?? "").trim();
       if (!term)
-        return true;
+        return { outcome: null };
       const outcome = await this.#create(term, { input: this.#inputEl(), token: true });
-      return outcome !== null;
+      return outcome ? { outcome } : null;
     }
     async#handleTokenInput() {
       const value = this.#inputEl().value;
@@ -2917,15 +2924,19 @@
     #addOptionNode(rawItem, { selected = false } = {}) {
       if (!this.isSelect)
         throw new TypeError("addOption() is only available for select-backed comboboxes");
+      const item = this.#validateOptionItem(rawItem);
+      const option = appendCatalogOption(this, item, { selected });
+      if (selected)
+        this.#rememberSelection(option);
+      return option;
+    }
+    #validateOptionItem(rawItem) {
       const item = toItem(rawItem, this.#fields());
       if (!item)
         throw new TypeError("Option requires a value");
       if (item.value === "" && !this.options.allowEmptyOption)
         throw new TypeError("Option requires a value");
-      const option = appendCatalogOption(this, item, { selected });
-      if (selected)
-        this.#rememberSelection(option);
-      return option;
+      return item;
     }
     select(itemOrValue) {
       const isObject = typeof itemOrValue === "object" && itemOrValue !== null;
