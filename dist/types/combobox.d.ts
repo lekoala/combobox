@@ -45,12 +45,12 @@ export type CreateContext = {
      */
     fallback?: boolean;
 };
-export type CreateCallback = (label: string, context: CreateContext) => Promise<any>;
+export type CreateCallback = (label: string, context: CreateContext) => any;
 export type GuardContext = {
     signal: AbortSignal;
     combobox: Combobox;
     source: ComboboxSource;
-    input: HTMLInputElement | null;
+    input: HTMLInputElement;
 };
 export type GuardCallback = (payload: any, context: GuardContext) => Promise<boolean | void> | boolean | void;
 export type TokenizeCallback = (value: string, context: ComboboxContext) => {
@@ -112,8 +112,6 @@ export type RenderMap = {
 };
 export type GuardMap = {
     add?: GuardCallback;
-    remove?: GuardCallback;
-    clear?: GuardCallback;
 };
 export type ComboboxOptions = {
     match?: MatchStrategy | ((item: import("./helpers.js").ComboboxItem, query: string, context: ComboboxContext) => boolean);
@@ -249,13 +247,12 @@ export type ViewState = {
  * @property {ErrorRenderer} [error]
  */
 /**
- * Async guards keyed by lifecycle phase. `false` is a voluntary refusal that
- * mutates nothing; a rejected promise is an application error surfaced via
- * `combobox:guarderror`.
+ * Async creation guard. `false` is a voluntary refusal that mutates nothing;
+ * a rejected promise is an application error surfaced via `combobox:guarderror`.
+ * Removal and clearing have no async guard: applications own confirmation
+ * workflows and then call the synchronous mutation API.
  * @typedef {Object} GuardMap
  * @property {GuardCallback} [add]
- * @property {GuardCallback} [remove]
- * @property {GuardCallback} [clear]
  */
 /**
  * Combobox configuration. All properties are optional; the engine deep-merges
@@ -635,11 +632,18 @@ export declare class Combobox {
      */
     select(itemOrValue: string | number | import("./helpers.js").ComboboxItem | HTMLOptionElement): boolean;
     /**
+     * Remove a selection synchronously. Applications that need confirmation own
+     * that asynchronous workflow, then call this mutation once confirmed.
      * @param {string | HTMLOptionElement} valueOrOption
-     * @returns {Promise<boolean>}
+     * @returns {boolean}
      */
-    remove(valueOrOption: string | HTMLOptionElement): Promise<boolean>;
-    clear(): Promise<boolean>;
+    remove(valueOrOption: string | HTMLOptionElement): boolean;
+    /**
+     * Clear the current value synchronously. Applications that need confirmation
+     * own that asynchronous workflow, then call this mutation once confirmed.
+     * @returns {boolean}
+     */
+    clear(): boolean;
     /**
      * @returns {string[]}
      */
