@@ -22,7 +22,7 @@ export type LoadResult = {
 export type SelectionCommit = {
     committed: boolean;
     commitEpoch: number;
-    blockedBy?: "vetoed" | "superseded" | "ineligible" | "capped" | "disposed";
+    blockedBy?: "vetoed" | "ineligible" | "capped" | "disposed";
 };
 export type CreationOutcome = {
     option: HTMLOptionElement | null;
@@ -141,7 +141,6 @@ export type ComboboxOptions = {
     valueField?: string;
     guards?: GuardMap;
     selectionOrder?: "source" | "selected";
-    observeSource?: boolean;
     /**
      * Picker coordinate
      * space: "viewport" uses position: fixed (default), "document" uses
@@ -176,7 +175,6 @@ export type ResolvedOptions = ComboboxOptions & {
     toggleSelected: boolean;
     guards: GuardMap;
     selectionOrder: "source" | "selected";
-    observeSource: boolean;
     coordinateSpace: "viewport" | "document";
     render: RenderMap;
     load: LoadCallback | null;
@@ -285,7 +283,6 @@ export type ViewState = {
  * @property {string} [valueField]
  * @property {GuardMap} [guards]
  * @property {"source" | "selected"} [selectionOrder]
- * @property {boolean} [observeSource]
  * @property {"viewport" | "document"} [coordinateSpace] Picker coordinate
  *   space: "viewport" uses position: fixed (default), "document" uses
  *   position: absolute. Read once per opening; no layout inference.
@@ -318,7 +315,6 @@ export type ViewState = {
  *   toggleSelected: boolean,
  *   guards: GuardMap,
  *   selectionOrder: "source" | "selected",
- *   observeSource: boolean,
  *   coordinateSpace: "viewport" | "document",
  *   render: RenderMap,
  *   load: LoadCallback | null,
