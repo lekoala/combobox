@@ -352,7 +352,7 @@ Prior-art validation coverage: required-state transitions and input-pattern vali
 
 ## Q2. Projection ownership
 
-- [x] local selection, local creation, removal, `refresh()` and local search each produce one list projection, with chips repainted only by value mutations; the post-selection `filter` notification precedes native `input`/`change`; async creation repaints once after preparation (`projection.spec.js`); mutation cleanup does not repaint the same synchronous state twice.
+- [x] local selection, local creation, removal, `refresh()` and local search each produce one list projection, with chips repainted only by value mutations; the post-selection `filter` notification precedes native `input`/`change`; async creation repaints once after preparation; selection supersedes a pending remote search without repainting a synchronous application `applyFilter()`; sync/async blur creation finalizes once and cannot hide over a newer change-listener mutation (`projection.spec.js`).
 
 ## R. Accessibility state
 

@@ -1840,6 +1840,7 @@
       queueMicrotask(async () => {
         if (!this.#alive())
           return;
+        let creationFinalized = false;
         const active = document.activeElement;
         const stillInside = active === this.#inputEl() || (this.#popoverEl()?.contains(active) ?? false) || this.anchor && active && this.anchor.contains(active) || this.control && active && this.control.contains(active);
         if (stillInside)
@@ -1857,15 +1858,25 @@
                 this.#inputEl().value = result.rest;
               }
             } else if (value.trim() && this.#mayConsume(value.trim())) {
-              await this.#create(value.trim(), { input: this.#inputEl(), leaving: true });
+              const creationAuthority = this.#captureAuthority();
+              const outcome = await this.#create(value.trim(), { input: this.#inputEl(), leaving: true });
+              if (outcome) {
+                if (outcome.commitEpoch !== this.#commitEpoch)
+                  return;
+                creationFinalized = outcome.kind === "created" || outcome.kind === "selected";
+              } else if (!creationAuthority()) {
+                return;
+              }
             }
             if (!this.#alive() || edit !== this.#editEpoch)
               return;
-            this.refresh();
+            if (!creationFinalized)
+              this.refresh();
           }
           if (this.isSelect && !this.isMultiple)
             this.#syncSingleLabel();
-          this.hide();
+          if (!creationFinalized)
+            this.hide();
         }
       });
     }
@@ -2128,7 +2139,11 @@
       return this.#canCreate(value, this.#inputEl());
     }
     #projectLocalSelectFilter() {
+      ++this.#searchEpoch;
+      this.#loadController?.abort();
+      this.#loading = false;
       const closeEpoch = this.#closeEpoch;
+      const projected = this.#filteredItems;
       const before = emit(this.#inputEl(), "beforefilter", {
         query: this.#query,
         combobox: this,
@@ -2139,7 +2154,8 @@
         return;
       if (!before.defaultPrevented && typeof this.options.load === "function")
         this.clearResults();
-      this.#applyFilter(this.#query);
+      if (this.#filteredItems === projected)
+        this.#applyFilter(this.#query);
       if (before.defaultPrevented || this.#resetPending)
         return;
       emit(this.#inputEl(), "filter", {
@@ -2551,7 +2567,6 @@
         input.focus();
       } : !fallback && !token && this.isMultiple && leaving ? () => {
         input.value = "";
-        this.refresh();
         this.hide();
       } : undefined;
       const createdFinalize = !fallback && !token ? () => {

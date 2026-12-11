@@ -1811,6 +1811,7 @@ export class Combobox {
   #onInputBlur() {
     queueMicrotask(async () => {
       if (!this.#alive()) return;
+      let creationFinalized = false;
       const active = document.activeElement;
       // Blur caused by internal interaction (picker click, adornment,
       // chip removal, clear) never closes and never blur-creates.
@@ -1845,13 +1846,22 @@ export class Combobox {
             // The input clears only once the creation actually landed:
             // a refused create, a cancelled beforecreate or a vetoed
             // beforeselect leaves the typed text editable.
-            await this.#create(value.trim(), { input: this.#inputEl(), leaving: true });
+            const creationAuthority = this.#captureAuthority();
+            const outcome = await this.#create(value.trim(), { input: this.#inputEl(), leaving: true });
+            if (outcome) {
+              // A native value listener may already have committed a newer
+              // mutation. That mutation owns the final projection and picker.
+              if (outcome.commitEpoch !== this.#commitEpoch) return;
+              creationFinalized = outcome.kind === "created" || outcome.kind === "selected";
+            } else if (!creationAuthority()) {
+              return;
+            }
           }
           if (!this.#alive() || edit !== this.#editEpoch) return;
-          this.refresh();
+          if (!creationFinalized) this.refresh();
         }
         if (this.isSelect && !this.isMultiple) this.#syncSingleLabel();
-        this.hide();
+        if (!creationFinalized) this.hide();
       }
     });
   }
@@ -2261,7 +2271,14 @@ export class Combobox {
    * @returns {void}
    */
   #projectLocalSelectFilter() {
+    // This post-selection projection is the newest picker intent. Like a
+    // normal search, it supersedes a remote response still in flight even
+    // when the application cancels the filtering handoff below.
+    ++this.#searchEpoch;
+    this.#loadController?.abort();
+    this.#loading = false;
     const closeEpoch = this.#closeEpoch;
+    const projected = this.#filteredItems;
     const before = emit(
       this.#inputEl(),
       "beforefilter",
@@ -2278,7 +2295,10 @@ export class Combobox {
     // commit still projects once from it. The default pipeline clears stale
     // remote results before projecting the local selection state.
     if (!before.defaultPrevented && typeof this.options.load === "function") this.clearResults();
-    this.#applyFilter(this.#query);
+    // A cancelled handoff may already have applied application-owned results
+    // synchronously. The commit still owns exactly one fallback projection;
+    // it must not repaint over that explicit projection.
+    if (this.#filteredItems === projected) this.#applyFilter(this.#query);
     if (before.defaultPrevented || this.#resetPending) return;
     emit(this.#inputEl(), "filter", {
       query: this.#query,
@@ -2940,7 +2960,6 @@ export class Combobox {
         : !fallback && !token && this.isMultiple && leaving
           ? () => {
               input.value = "";
-              this.refresh();
               this.hide();
             }
           : undefined;

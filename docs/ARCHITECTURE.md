@@ -363,7 +363,7 @@ render
 
 If `beforefilter` is cancelled, the application owns filtering. It can asynchronously obtain data, call `setResults()`, then call `applyFilter()` without recursively firing `beforefilter`.
 
-A value commit is not itself a search. It projects its final native state exactly once before native value notifications. When that projection also emits the post-selection `beforefilter`/`filter` pair, cancellation still transfers result ownership to the application (no implicit `clearResults()`, no `filter` notification, no opening side effect), but it cannot make the committed state stale: the one mutation-owned projection still happens.
+A value commit is not itself a search. It projects its final native state exactly once before native value notifications. When that projection also emits the post-selection `beforefilter`/`filter` pair, cancellation still transfers result ownership to the application (no implicit `clearResults()`, no `filter` notification, no opening side effect), but it cannot make the committed state stale: the one mutation-owned projection still happens unless the application already made it synchronously through `applyFilter()`. This post-selection projection is a newer picker intent and supersedes any remote search still in flight, including when `beforefilter` is cancelled.
 
 Mirror Open UI-like future states today with `data-filtered` on native options. When interoperable native primitives ship, the adapter boundary can delegate more work to the platform without changing the public model.
 
