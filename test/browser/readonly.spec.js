@@ -172,10 +172,9 @@ test.describe("Interaction lock on disabled and readonly sources", () => {
     expect(state.restoredInputDisabled).toBe(false);
   });
 
-  test("toggling an ancestor fieldset after init follows the effective disabled state", async ({ page }) => {
+  test("toggling an ancestor fieldset after init is explicit refresh() work", async ({ page }) => {
     test.skip(!(await modernSupported(page)), MODERN);
-    const state = await page.evaluate(async () => {
-      const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const state = await page.evaluate(() => {
       const form = document.createElement("form");
       form.innerHTML = `<fieldset disabled><select name="fs" multiple>
       <option value="a" selected>A</option>
@@ -184,17 +183,17 @@ test.describe("Interaction lock on disabled and readonly sources", () => {
       document.body.append(form);
       const fieldset = form.querySelector("fieldset");
       const select = form.querySelector("select");
-      const combo = Combobox.getOrCreateInstance(select, { observeSource: true });
+      const combo = Combobox.getOrCreateInstance(select);
       const snapshot = () => ({
         inputDisabled: combo.input.matches(":disabled"),
         removeButtons: form.querySelectorAll(".cb-chip-remove").length,
       });
       const result = { initial: snapshot() };
       fieldset.disabled = false;
-      await tick(100);
+      combo.refresh();
       result.enabled = snapshot();
       fieldset.disabled = true;
-      await tick(100);
+      combo.refresh();
       result.disabled = snapshot();
       combo.dispose();
       form.remove();

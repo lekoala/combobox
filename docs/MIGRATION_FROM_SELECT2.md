@@ -160,7 +160,7 @@ This creates a real native option if necessary, selects it, and dispatches nativ
 
 `combo.select("existing-id")` selects an existing option **only**; it does not create a missing one. `getSelectedValues()` always returns an array of strings, even for a single select. `await combo.clear()` and `await combo.remove(value)` are asynchronous, because mutation guards may be asynchronous.
 
-If application code directly changes `select.value`, `option.selected`, or the option children, call `combo.sync()` afterward. `observeSource: true` can observe structure/attributes, **not** live JavaScript property assignments such as `option.selected = true`.
+If application code directly changes `select.value`, `option.selected`, or the option children, call `combo.sync()` afterward. There is no MutationObserver mode: synchronization is explicit, including for live JavaScript property assignments such as `option.selected = true`.
 
 ## 5. Multi-select and tag creation
 

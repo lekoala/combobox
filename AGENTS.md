@@ -22,10 +22,10 @@ Build a small, native-first combobox/filterable-select enhancer. Prefer browser/
 - ARIA model: focus stays on the input; `role=combobox` + `aria-activedescendant`; picker is `listbox`; results are `option`.
 - Strings rendered by the core are text, not HTML. Rich renderers return DOM Nodes.
 - Value mutations dispatch native `input` then `change`, and do not fire them when the value did not change.
-- All `combobox:before*` events are synchronous and cancellable. Do not pretend DOM cancellation can await a modal; async guard/confirmation semantics must be designed explicitly.
+- All `combobox:before*` events are synchronous, cancellation-only decision points. They are not mutation hooks: starting another mutation or search from one is unsupported, except that a cancelled `beforefilter` transfers filtering to the application (`setResults()`/`applyFilter()`). Do not pretend DOM cancellation can await a modal; async guard/confirmation semantics must be designed explicitly.
 - `guards` distinguish `false` from a rejection. `false` is a voluntary refusal and mutates nothing. A rejected promise is an application error: surface it to the programmatic caller, and on user interaction at least a generic error path/documentation. A user cancelling a confirmation dialog must resolve `false`, not reject.
 - `guards.add` gates brand-new creations only; selecting an existing option never runs it. A rule covering every addition is a synchronous `combobox:beforeselect` handler on the native source.
-- Tokenized/separator creation is strictly sequential: per token, existing → select, else `canCreate` → guard → create → select, then the next token. Never `Promise.all` a batch. `maxItems` is re-evaluated between tokens. A trailing incomplete token stays in the input.
+- Tokenized/separator creation is strictly sequential: per token, existing → select, else `canCreate` → guard → create → select, then the next token. Never `Promise.all` a batch. `maxItems` is re-evaluated between tokens. A trailing incomplete token stays in the input. One creation/token batch runs at a time; typing is locked while it runs and a repeated creation intent is ignored rather than queued.
 - `maxOptions` is a rendering cap only. `results.length` may be 500 with `maxOptions: 20`; at most 20 options render. `0` means no cap. `loadMore()` may enrich the result store but must never bypass `maxOptions`; a pagination UI is a separate concept.
 - The JavaScript API and `<combo-box>` attributes are the **two** canonical configuration surfaces. `<combo-box>` attributes expose simple serializable behavior declaratively (booleans honor `="false"`); JavaScript options expose the same configuration plus functions and structured behavior. Native form semantics (name, multiple, required, disabled, optgroup, selected) remain on the enhanced `<input>`/`<select>`. `data-*` attributes on source items are application metadata exposed via `item.data`, never combobox configuration; there is no generic `data-*` → option mapping and no source-level `data-*` configuration API.
 - `createOnBlur` means actually leaving the combobox. A blur caused by internal interaction (picker click, adornment action, chip removal, clear) must never create input. IME composition (`isComposing`) also blocks blur-creation.
@@ -33,6 +33,8 @@ Build a small, native-first combobox/filterable-select enhancer. Prefer browser/
 - Persistence contract: `setResults()`/`clearResults()` never touch the native source. `setOptions()` replaces the catalogue but preserves every *selected* native option whatever its origin (created or materialized); a materialized option that is no longer selected is dropped when absent from the new catalogue. `form.reset()` restores the authored default selection and never rewrites the catalogue.
 - `labelField`/`valueField` map data objects only; real `<option>` elements are already canonical `{ value, label }` and are not reinterpreted.
 - No core option auto-injects a clear button. A clear affordance is authored by the application and calls `clear()`.
+- Light DOM is a styling/interoperability choice, not a public mutation API. External source mutations are supported only through the documented `sync()`/`refresh()` contract; arbitrary structural mutation is answered by "do not do that" or re-initialization, not by more defensive synchronization.
+- Async work prepares data or authorization; it must not keep a suspended local mutation. Once authorization and data are ready, the local native commit is synchronous, projected once, then notified. A stale async preparation emits no commit notification.
 
 ## Progressive enhancement
 
@@ -70,6 +72,8 @@ Lifecycle: `init`, `getInstance`, `getOrCreateInstance`, `show`, `hide`, `dispos
 
 ## Working style
 
+- A scenario outside the supported mutation contract is not a product defect. Classify findings as product defect, unsupported usage, architectural debt or optimization; fix only product defects in supported usage.
+- Before adding a guard, name the state authority and check whether the invalid transition can be made impossible by construction. Removing a mutation path beats adding defensive synchronization.
 - Keep the implementation readable before making it clever.
 - Prefer a small helper with an explicit contract over a new generic abstraction.
 - Do not add aliases or compatibility options without a concrete current use case.
@@ -146,7 +150,7 @@ Most regressions live between two moments, not inside one code path. Review and 
 - **After every `await`** (guard, `create`, `load`): re-check that the instance is alive and that the target (option, query, open state, existing match) is still what the operation started with. A stale intent never wins over a newer one and never emits a commit event.
 - **One helper per invariant** (`#isLocked()`, `#isRemovable()`, `#findCreateMatch()`…), applied on every path: keyboard, pointer, programmatic API, tokenization, blur, fallback. A per-path check is a future bug.
 - **Effective native state, not the IDL property**: `:disabled` (covers `<fieldset disabled>`), `defaultSelected`/`form.reset()`. When mirroring state onto a control the engine generates or drives, write only what it does not inherit natively, so the platform keeps it in sync when an ancestor changes.
-- **External changes**: the native source (or an ancestor) may change without going through the API, including during an `await`. Define what is re-read on `refresh()`/`sync()`/`observeSource`.
+- **External changes**: the native source (or an ancestor) may change without going through the API, including during an `await`. Define what is re-read on `refresh()`/`sync()`; unsupported mutations do not acquire a guarantee merely because the engine happens to tolerate them today.
 - **Lifecycle**: construct twice, connect → disconnect → reconnect, calls after `dispose()`, `dispose()` while a guard/create/load is pending.
 - **Concurrency test shape**: A pending → B mutates the same state → B finishes first → A cannot overwrite B and emits nothing.
 - **Distribution**: a test passing on `src/` does not validate the bundle; `test:dist` covers it. Publishing requires the CI browser matrix and `test:dist` to be green — `prepublishOnly` (`verify`) alone does not run browsers.

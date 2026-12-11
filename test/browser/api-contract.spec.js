@@ -9,7 +9,7 @@ test.describe("Public instance surface", () => {
     await setup(page, IDENTITY_HTML);
   });
 
-  test("resolved coordinate space and the token queue are not public surface", async ({ page }) => {
+  test("resolved coordinate space and token internals are not public surface", async ({ page }) => {
     test.skip(!(await modernSupported(page)), MODERN);
     const state = await page.evaluate(() => {
       const form = document.createElement("form");

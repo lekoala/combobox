@@ -717,40 +717,6 @@ test.describe("Creation vetoes", () => {
     expect(state.selected).toEqual([]);
   });
 
-  test("a beforeselect handler that disables the new option leaves no selected trace", async ({ page }) => {
-    test.skip(!(await modernSupported(page)), MODERN);
-    const state = await page.evaluate(async () => {
-      const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
-      const form = document.createElement("form");
-      form.innerHTML = `<select name="choice"></select>`;
-      document.body.append(form);
-      const select = form.querySelector("select");
-      const combo = Combobox.getOrCreateInstance(select, { create: true });
-      let creates = 0;
-      select.addEventListener("combobox:create", () => creates++);
-      select.addEventListener("combobox:beforeselect", (event) => {
-        // The browser auto-selects the first option of an empty single select;
-        // disabling it must not leave that refused option selected.
-        if (event.detail.item.option) event.detail.item.option.disabled = true;
-      });
-      await combo.setQuery("New");
-      combo.input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-      await tick();
-      const result = {
-        options: select.options.length,
-        selected: select.selectedOptions.length,
-        value: select.value,
-        creates,
-        input: combo.input.value,
-      };
-      combo.dispose();
-      form.remove();
-      return result;
-    });
-
-    expect(state).toEqual({ options: 0, selected: 0, value: "", creates: 0, input: "New" });
-  });
-
   test("createOnBlur keeps the typed text when creation is refused", async ({ page }) => {
     test.skip(!(await modernSupported(page)), MODERN);
     const state = await page.evaluate(async () => {
@@ -830,16 +796,7 @@ test.describe("Async creation intent validity", () => {
     ["fallback", true],
   ]) {
     for (const phase of ["guard", "create"]) {
-      for (const change of [
-        "edit",
-        "edit-back",
-        "selection",
-        "native-selection",
-        "readonly",
-        "disabled",
-        "fieldset",
-        "dispose",
-      ]) {
+      for (const change of ["edit", "selection", "readonly", "disabled", "fieldset", "dispose"]) {
         test(`${mode} ${multiple ? "multiple" : "single"}: ${change} supersedes pending ${phase}`, async ({
           page,
         }) => {
@@ -889,16 +846,11 @@ test.describe("Async creation intent validity", () => {
                 new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
               );
               await ready;
-              if (change === "edit" || change === "edit-back") {
+              if (change === "edit") {
                 input.value = "Beta";
                 input.dispatchEvent(new Event("input", { bubbles: true }));
-                if (change === "edit-back") {
-                  input.value = "Alpha";
-                  input.dispatchEvent(new Event("input", { bubbles: true }));
-                }
               }
               if (change === "selection") combo.select("beta");
-              if (change === "native-selection") source.options[1].selected = true;
               if (change === "readonly") source.setAttribute("readonly", "");
               if (change === "disabled") source.disabled = true;
               if (change === "fieldset") fieldset.disabled = true;

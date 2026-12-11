@@ -348,8 +348,8 @@ Requirements:
 
 - idempotent `getOrCreateInstance`;
 - `dispose()` cleans all listeners/generated DOM and restores native controls;
-- `sync()` handles application-driven option changes;
-- opt-in `observeSource` MutationObserver batches changes to one `sync()` and preserves focus/query while they land.
+- `sync()` handles application-driven option changes explicitly and preserves focus/query while they land;
+- direct DOM mutation is application-owned: no MutationObserver mode implies automatic synchronization.
 
 ### Fallback
 

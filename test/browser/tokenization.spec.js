@@ -36,7 +36,7 @@ test.describe("Empty separator segments", () => {
   }
 });
 
-test.describe("Custom tokens and queued commits", () => {
+test.describe("Custom tokens and creation batches", () => {
   test.beforeEach(async ({ page }) => {
     await setup(page, "/test/fixtures/features.html");
     test.skip(!(await modernSupported(page)), "Modern Popover support is required");
@@ -105,9 +105,7 @@ test.describe("Custom tokens and queued commits", () => {
     });
   }
 
-  test("queued Enter uses the input snapshot for its pre-resolved tokens and preserves refused tail", async ({
-    page,
-  }) => {
+  test("a later batch starts only after the creation in flight completes", async ({ page }) => {
     const state = await page.evaluate(async () => {
       const source = document.createElement("select");
       source.multiple = true;
@@ -134,20 +132,28 @@ test.describe("Custom tokens and queued commits", () => {
       combo.input.value = "first;";
       combo.input.dispatchEvent(new Event("input", { bubbles: true }));
       await ready;
-      combo.input.value = "second;blocked;tail";
-      combo.show();
-      combo.input.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
-      );
+      const readonlyDuringCreate = combo.input.readOnly;
       release();
       await new Promise((resolve) => setTimeout(resolve, 30));
+
+      combo.input.value = "second;blocked;tail";
+      combo.input.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 30));
       return {
+        readonlyDuringCreate,
+        readonlyAfterCreate: combo.input.readOnly,
         text: combo.input.value,
         values: [...source.selectedOptions].map((option) => option.value),
         count: source.options.length,
       };
     });
-    expect(state).toEqual({ text: "blocked;tail", values: ["first", "second"], count: 2 });
+    expect(state).toEqual({
+      readonlyDuringCreate: true,
+      readonlyAfterCreate: false,
+      text: "blocked;tail",
+      values: ["first", "second"],
+      count: 2,
+    });
   });
 });
 
@@ -448,7 +454,7 @@ test.describe("Separator and custom tokenizer input", () => {
   });
 });
 
-test.describe("Queued and vetoed tokens", () => {
+test.describe("Single-flight and vetoed tokens", () => {
   const IDENTITY_HTML = "/test/fixtures/identity.html";
   const MODERN = "Modern Popover + floating placement support is required";
 
@@ -456,7 +462,7 @@ test.describe("Queued and vetoed tokens", () => {
     await setup(page, IDENTITY_HTML);
   });
 
-  test("concurrent token batches cannot overshoot maxItems", async ({ page }) => {
+  test("the input lock prevents concurrent token batches while creation is pending", async ({ page }) => {
     test.skip(!(await modernSupported(page)), MODERN);
     const state = await page.evaluate(async () => {
       const tick = () => new Promise((resolve) => setTimeout(resolve, 60));
@@ -473,15 +479,14 @@ test.describe("Queued and vetoed tokens", () => {
       combo.input.value = "a,";
       combo.input.dispatchEvent(new InputEvent("input", { bubbles: true }));
       await tick();
-      combo.input.value = "a,b";
-      combo.input.dispatchEvent(new InputEvent("input", { bubbles: true }));
-      await tick();
       const requests = releases.length;
+      const readonlyDuringCreate = combo.input.readOnly;
       for (const release of releases) release();
-      await tick();
       await tick();
       const result = {
         requests,
+        readonlyDuringCreate,
+        readonlyAfterCreate: combo.input.readOnly,
         selected: combo.getSelectedValues(),
         options: select.options.length,
         text: combo.input.value,
@@ -491,12 +496,14 @@ test.describe("Queued and vetoed tokens", () => {
       return result;
     });
 
-    // Serialized batches: a single creation serves both input events (no
-    // overshoot past maxItems) and the unprocessed remainder stays editable.
-    expect(state.requests).toBe(1);
-    expect(state.selected).toEqual(["a"]);
-    expect(state.options).toBe(1);
-    expect(state.text).toBe("a,b");
+    expect(state).toEqual({
+      requests: 1,
+      readonlyDuringCreate: true,
+      readonlyAfterCreate: false,
+      selected: ["a"],
+      options: 1,
+      text: "",
+    });
   });
 
   test("a vetoed token keeps its text in the input", async ({ page }) => {

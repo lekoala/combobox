@@ -31,7 +31,7 @@ For a select this is the declared `<option>` / `<optgroup>` catalogue. For an in
 
 It represents durable source data, including labels, disabled state, optgroups and initial selections.
 
-External mutants are reconciled at an explicit `sync()` — the fastest, most predictable contract. The opt-in `observeSource` option (default `false`) adds an automatic, debounced MutationObserver: catalogue/state changes call `sync()`, while source `aria-label`/`aria-labelledby`/`aria-describedby` changes call `refresh()` so transient results survive a naming-only update. It watches the select's `<option>`/`<optgroup>` structure plus `selected`/`disabled`/`required`/`readonly` attributes, and the `<datalist>`'s `<option>` set for inputs. Engine-driven mutations are suppressed by dropping the observer around the engine's own writes (the engine re-reads the source on its own refresh). `sync()` remains the explicit escape hatch for arbitrary mutations — in particular, programmatic `option.selected = …` is a live-property change MutationObserver cannot see, and `multiple` is fixed at init time.
+External mutants are reconciled only at an explicit `sync()` or `refresh()` — the fastest, most predictable contract. There is no MutationObserver option: light DOM is a styling and interoperability choice, not a public mutation API. `sync()` re-reads the catalogue and drops transient results; `refresh()` re-reads source state and updates projections while preserving transient results. In particular, programmatic `option.selected = …` is a live-property change that needs `sync()` (or a native `change` event when the application genuinely commits it), and `multiple` is fixed at init time.
 
 ### Result store
 
@@ -75,18 +75,27 @@ The engine never keeps a shadow value. `select()`/`remove()`/`clear()` and
 creation write native state and then dispatch native events; `input+datalist`
 and `<select multiple>` keep their own value models.
 
-Three validity epochs name the authorities an asynchronous operation depends
-on:
+Asynchronous work is **preparation**, not a suspended mutation: a guard or
+`create()` callback may await business data/authorization, but the local native
+mutation is decided and applied synchronously once preparation finishes. One
+creation runs at a time; repeated creation intents are ignored rather than
+queued. While creation or a token batch is pending, the interaction input is
+temporarily `readonly` so free typing cannot interleave with the batch.
+Programmatic writes remain possible and count as a newer intent.
+
+After every asynchronous preparation step the operation revalidates the
+authority it captured: lifecycle, typed intent, selection authority, reset and
+picker intent. The implementation names those authorities with three validity
+epochs:
 
 - `#editEpoch` — the user's typed intent (input value);
 - `#commitEpoch` — selection/value authority (native value events, programmatic
   selection, effective form reset);
 - `#searchEpoch` / `#closeEpoch` — picker search and close intent.
 
-An operation captures the epochs of the authority it acts on and revalidates
-exactly after every `await`. Epochs answer "is this still the same intent?", not
-"how many commits happened": never compare unrelated epochs with arithmetic
-(an event handler may commit again).
+Epochs answer "is this still the same intent?", not "how many commits happened":
+never compare unrelated epochs with arithmetic. A stale preparation never wins
+over a newer intent and emits no commit notification.
 
 A **form reset is a selection-authority change**. An effective reset invalidates
 pending search, creation, removal and clear even when the restored selection is
@@ -230,14 +239,17 @@ Supported mutations:
 |---|---|
 | Change `input[list]` to a select (or the reverse) | Not supported without a new instance |
 | Change `multiple` after initialization | Not supported; re-initialize |
-| Add, remove or move `<option>` elements | Explicit `sync()`, or `observeSource` when enabled |
-| Assign `option.selected` from JavaScript | Explicit `sync()` |
+| Add one catalogue `<option>` through the API | `addOption()`; synchronous and immediately projected |
+| Add, remove or move `<option>` elements directly in the DOM | Explicit `sync()` |
+| Assign `option.selected` from JavaScript | Explicit `sync()` (or dispatch the native `change` that represents that business commit) |
 | Change `disabled` / `required` / `readonly` | Native semantics respected; `refresh()`/`sync()` to update projections |
 | Change `name`, `form`, reset the form | Native contract at the relevant moment |
 | Add or replace remote results | `setResults()` without touching the catalogue |
 | Replace the catalogue | `setOptions()`; selected node preservation per its contract |
 | Change `<combo-box>` attributes or call `configure()` | Grouped engine rebuild |
 | Replace the child source element | Explicit `upgrade()` |
+| Mutate or search from a synchronous `before*` listener | Unsupported: the event is cancellation-only (except cancelled `beforefilter`, which transfers filtering to the application) |
+| Queue a second creation while one is pending | Not supported: it is ignored; wait for completion and issue a new intent |
 | Other arbitrary structural mutations | No automatic resynchronization guarantee |
 
 A synchronous DOM move preserves the engine by deferring teardown to a microtask. A durable removal disposes it; a later reinsertion builds a new instance. This differs deliberately from Date-picker's "disconnect = destroy" rule.
@@ -379,13 +391,13 @@ on the original source element.
 
 ### Combobox lifecycle events
 
-Namespaced events describe component operations. `before*` events are cancellable.
+Namespaced events describe component operations. `before*` events are synchronous, cancellable decision points. They are not mutation hooks: starting another mutation or search from them is unsupported, except that a cancelled `beforefilter` transfers filtering to the application. Operation notifications such as `combobox:select`, `combobox:create`, `combobox:remove` and `combobox:clear` are emitted only after the operation's local commit and value projection.
 
 Do not fire native value events when a user chooses the already-current value.
 
 ### Async confirmation caveat
 
-DOM event cancellation is synchronous. `guards` is the explicit async guard API:
+DOM event cancellation is synchronous. `guards` is the explicit async preparation/authorization API:
 
 ```js
 guards: {
@@ -399,7 +411,7 @@ Contract:
 
 - `false` is a voluntary refusal and mutates nothing.
 - A rejected promise is an application error: `combobox:guarderror` (`detail { guard, error }`) fires, the operation blocks, and cancellation by a user dialog must resolve `false` rather than reject.
-- Guards run before the (still synchronous, cancellable) `before*` events, and on user and programmatic paths alike.
+- Guards run before the (still synchronous, cancellable) `before*` events, and on user and programmatic paths alike. Their `await` only prepares authorization; it does not keep a mutation open for application reentrancy.
 - `remove()`/`clear()` are async (`Promise<boolean>`) because of guard evaluation; `select` and creation follow the same guarded path for creation.
 
 ## 8. Selection order
@@ -450,20 +462,21 @@ over materializing a new one.
 
 ```text
 eligibility (Enter/Tab/create row/createOnBlur: #mayConsume)
-→ wait for the creation in flight
-→ revalidate the intent (alive, lock, reset, edit, commit, exact selection)
+→ single-flight entry (a creation already pending → ignore this intent)
+→ lock the interaction input readonly
+→ capture the intent authorities
 → existing match
     · already selected → idempotent success: consume the text, no value event
     · not selected     → #selectItem (maxItems, disabled, beforeselect)
 → canCreate (create, createFilter, maxItems)
-→ guards.add
-→ combobox:beforecreate
-→ async create
+→ guards.add (async authorization)
+→ combobox:beforecreate (synchronous, cancellation-only)
+→ async create() preparation
 → revalidate (alive, intent, maxItems, option appeared meanwhile)
-→ addOption
-→ combobox:beforeselect
-→ native commit (input, change, combobox:select)
-→ combobox:create + UI cleanup
+→ synchronous local commit: materialize → beforeselect → native value → project
+→ interaction cleanup
+→ combobox:select / combobox:create notifications
+→ release the interaction lock
 ```
 
 Entry eligibility (`#mayConsume`) accepts an already-selected match even at
@@ -473,14 +486,17 @@ one exception (a token may select any existing match without `create`).
 `guards.add` therefore runs for brand-new creations only, and a refused
 selection, guard or `beforecreate` leaves the typed text editable.
 
-One creation runs at a time. A repeated intent waits for the creation in
-flight, then revalidates the intent it captured at entry: a newer edit,
-selection, effective reset or disposal wins and nothing is committed. The
-selection commit owns the post-commit picker transition (search or close); the
-creation cleanup only completes a blur-suppressed transition and never starts a
-second search. The fallback Add control shares this primitive and only owns its
-own input cleanup; the token queue stays separate because tokens are sequenced,
-not mutually exclusive.
+One creation runs at a time. A repeated intent is ignored rather than queued:
+the application or user can issue a fresh intent after the current operation
+finishes. While a creation or token batch is pending, the interaction input is
+temporarily readonly, so free typing cannot split the batch into competing
+suspended mutations. Programmatic writes remain possible and count as newer
+authority; a newer edit, selection, effective reset or disposal wins and the
+stale preparation commits nothing. The selection commit owns the post-commit
+picker transition (search or close); the creation cleanup only completes a
+blur-suppressed transition and never starts a second search. The fallback Add
+control shares this primitive and only owns its own input cleanup. Tokens are
+strictly sequential within one batch; they are not queued across batches.
 
 ## 11. Fallback policy
 
