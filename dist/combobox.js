@@ -2143,6 +2143,8 @@
     #notifyFilter({ show = false, manual = false } = {}) {
       if (show)
         this.show();
+      if (!this.#alive())
+        return;
       emit(this.#inputEl(), "filter", {
         query: this.#query,
         combobox: this,

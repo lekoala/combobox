@@ -93,6 +93,16 @@ Lifecycle: `init`, `getInstance`, `getOrCreateInstance`, `show`, `hide`, `dispos
 - Work inside the project directory. Use the gitignored `.temp/` folder for throwaway artifacts (screenshots, ad-hoc scripts); never write outside the workspace.
 - During implementation, run `bun run check`. Regenerate committed artifacts with `bun run sync` once the source change is complete. `bun run verify` is the final pre-commit/release gate; a drift between committed artifacts and a fresh `sync` is a `verify`/CI failure, not a day-to-day `check` failure.
 
+### Lifecycle boundaries vs defensive reentrancy
+
+Synchronous `before*` events are cancellation-only decision points. Arbitrary component mutations from these listeners are outside the supported contract.
+
+Disposal is a distinct lifecycle concern, not another mutation authority. Preserve the existing lifecycle checks at external callback boundaries where teardown can legitimately occur.
+
+Do not propagate defensive checks throughout internal call chains merely because arbitrary application code could theoretically invalidate an intermediate state.
+
+Before proposing a new guard, identify the supported usage, the lifecycle boundary, and the observable product defect. Prefer enforcing the contract or centralizing an existing invariant over adding another defensive mechanism.
+
 ## Commands
 
 ```bash

@@ -2296,6 +2296,10 @@ export class Combobox {
    */
   #notifyFilter({ show = false, manual = false } = {}) {
     if (show) this.show();
+    // Opening emits a synchronous lifecycle decision point. A disposed instance
+    // must not emit a completion notification, while a vetoed opening on a live
+    // instance still leaves filtering complete and notifiable.
+    if (!this.#alive()) return;
     emit(this.#inputEl(), "filter", {
       query: this.#query,
       combobox: this,

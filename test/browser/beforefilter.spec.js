@@ -181,6 +181,38 @@ test("filter notifies after the requested opening and cannot be reopened by it",
   expect(state).toEqual({ openDuringFilter: [true], openAfterNotification: false });
 });
 
+test("filter notification respects lifecycle after the opening decision", async ({ page }) => {
+  const state = await page.evaluate(() => {
+    const run = (policy) => {
+      const select = document.createElement("select");
+      select.append(new Option("One", "1"));
+      document.body.append(select);
+      const combo = new Combobox(select);
+      select.addEventListener("combobox:beforeopen", (event) => {
+        if (policy === "veto") event.preventDefault();
+        else combo.dispose();
+      });
+      let filters = 0;
+      combo.input.addEventListener("filter", () => filters++);
+      combo.applyFilter("One", { show: true });
+      const result = {
+        filters,
+        alive: Combobox.getInstance(select) === combo,
+        open: combo.isOpen(),
+      };
+      if (result.alive) combo.dispose();
+      select.remove();
+      return result;
+    };
+    return { veto: run("veto"), dispose: run("dispose") };
+  });
+
+  expect(state).toEqual({
+    veto: { filters: 1, alive: true, open: false },
+    dispose: { filters: 0, alive: false, open: false },
+  });
+});
+
 test("focus stays in the search input while results are replaced", async ({ page }) => {
   const state = await page.evaluate(async () => {
     const combo = Combobox.getOrCreateInstance(document.getElementById("capped"));

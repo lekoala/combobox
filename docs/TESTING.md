@@ -86,6 +86,7 @@ boundary appears, and keep the covering file next to it.
 | Browser-implicit selection during catalogue mutation | The first option added to an empty single select is projected as native selection without fabricating value events | `sync`, `catalogue` |
 | Adoption of a preselected external option | Catalogue-only `addOption()` does not import live selectedness or bypass `maxItems`/`beforeselect`; source-owned nodes keep their state | `catalogue` |
 | `filter` listener closes the picker | Filtering projection/opening is already complete; no late opening side effect reopens it | `beforefilter` |
+| Disposal from `beforeopen` during filtering | A disposed instance emits no `filter`; a vetoed opening on a live instance still does | `beforefilter` |
 | Reset vs external native `selected` change | Native state re-read at the authority boundary, not inferred from the IDL property | `forms`, `sync` |
 | Duplicate values / labels | Every selection, chip, `remove` and `move` keys on the exact option identity | `identity`, `order`, `chips-remove`, `selection` |
 | `data-filtered` vs authored option markers | Only `data-filtered` is written and exactly restored; active row stays in ARIA | `picker-keyboard`, `lifecycle`, `filter-modes` |
@@ -235,6 +236,7 @@ The event suite verifies `input` before `change`, single firing, disabled values
 - [x] handler can asynchronously call `setResults().applyFilter()` (`beforefilter.spec.js` canceled-handler pattern).
 - [x] manual apply does not recursively fire beforefilter (`beforefilter.spec.js`).
 - [x] `filter` fires after projection/requested opening, so a listener may close the picker without being reopened (`beforefilter.spec.js`).
+- [x] disposal from `beforeopen` suppresses `filter` on the dead instance, while a vetoed opening still permits it (`beforefilter.spec.js`).
 - [x] focus remains in search input during result replacement (`beforefilter.spec.js`).
 
 This maps to the Open UI direction and also covers the focus-stability concern from result-cache implementations.
