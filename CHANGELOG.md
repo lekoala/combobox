@@ -20,6 +20,7 @@ The changelog highlights user-facing changes rather than listing every build, de
 - A remote error from an older search no longer masks application-owned results supplied after a cancelled `beforefilter`.
 - `loadMore()` can no longer replay a cursor produced by a previous search against application-owned results or a newer query.
 - Adding the first option to an initially empty single `<select>` now projects the browser's implicit native selection into the combobox input.
+- `addOption()` no longer imports the live selectedness of a detached or foreign `item.option`; source-owned nodes keep their native state, and the browser's implicit first selection in an empty single select is preserved.
 
 ### Internal
 

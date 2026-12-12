@@ -83,7 +83,8 @@ boundary appears, and keep the covering file next to it.
 | Rebuild (`configure`/`upgrade`) while an operation is pending | Transient intent dropped; native selection and explicit order preserved | `lifecycle`, `combobox-element`, `declarative` |
 | Public value/catalogue mutation during an await | Result never overwrites newer native state; a matching option added through `addOption()` is selected instead of a twin | `sync`, `catalogue`, `confirmation`, `creation` |
 | Application-owned results after a remote error/cursor | A handoff replaces the result session; stale error rows and cursors cannot be replayed | `remote` |
-| Browser-implicit selection during catalogue mutation | The first option added to an empty single select is projected as native selection without fabricating value events | `sync` |
+| Browser-implicit selection during catalogue mutation | The first option added to an empty single select is projected as native selection without fabricating value events | `sync`, `catalogue` |
+| Adoption of a preselected external option | Catalogue-only `addOption()` does not import live selectedness or bypass `maxItems`/`beforeselect`; source-owned nodes keep their state | `catalogue` |
 | `filter` listener closes the picker | Filtering projection/opening is already complete; no late opening side effect reopens it | `beforefilter` |
 | Reset vs external native `selected` change | Native state re-read at the authority boundary, not inferred from the IDL property | `forms`, `sync` |
 | Duplicate values / labels | Every selection, chip, `remove` and `move` keys on the exact option identity | `identity`, `order`, `chips-remove`, `selection` |
@@ -182,6 +183,7 @@ We explicitly do **not** test or implement virtual caret positions between chips
 - [x] externally-created remote result materializes one native option when selected (`remote.spec.js`).
 - [x] unselected remote results do not accumulate as options (`remote.spec.js`).
 - [x] input-backed combobox leaves arbitrary text as source value (`xss.spec.js` hostile-input case).
+- [x] `addOption()` adopts an external preselected option without importing its live selection or emitting selection events, while a source-owned node keeps its state (`catalogue.spec.js`).
 
 Prior-art regressions cover preserving original option elements and disabled options; the transient-remote-results model means only the selected result is ever materialized.
 

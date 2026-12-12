@@ -3739,15 +3739,12 @@ export class Combobox {
 
   /**
    * @param {*} rawItem
-   * @param {{ selected?: boolean }} [options]
    * @returns {HTMLOptionElement}
    */
-  #addOptionNode(rawItem, { selected = false } = {}) {
+  #addOptionNode(rawItem) {
     if (!this.isSelect) throw new TypeError("addOption() is only available for select-backed comboboxes");
     const item = this.#validateOptionItem(rawItem);
-    const option = appendCatalogOption(this, item, { selected });
-    if (selected) this.#rememberSelection(option);
-    return option;
+    return appendCatalogOption(this, item);
   }
 
   /**

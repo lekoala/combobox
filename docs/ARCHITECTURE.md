@@ -282,6 +282,8 @@ Supported mutations:
 | Queue a second creation while one is pending | Not supported: it is ignored; wait for completion and issue a new intent |
 | Other arbitrary structural mutations | No automatic resynchronization guarantee |
 
+`item.option` adoption follows the same authority split: a node already owned by the source keeps its native state exactly, while a detached or foreign node enters as catalogue data without importing its previous live selectedness. Browser-implicit selection still applies when insertion creates the first option of an empty single select.
+
 A synchronous DOM move preserves the engine by deferring teardown to a microtask. A durable removal disposes it; a later reinsertion builds a new instance. This differs deliberately from Date-picker's "disconnect = destroy" rule.
 
 A **form reset is a selection-authority change**. An effective reset invalidates any pending search or creation, even when the resulting native selection is identical to the current one (for example restoring an option that was already selected). A reset cancelled by `preventDefault()` invalidates nothing. No asynchronous continuation may commit or reopen the picker between the reset event and the native state re-read. A disposed instance emits no event at all: lifecycle and error events (`select`, `create`, `createerror`, `remove`, `clear`, `reorder`, `loaderror`) belong to a live engine, including when a native `input`/`change` handler disposes it.

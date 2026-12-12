@@ -970,17 +970,16 @@
     }
     return null;
   }
-  function appendCatalogOption(combobox, item, { selected = false } = {}) {
+  function appendCatalogOption(combobox, item) {
     const source = selectSourceOf(combobox);
     const adopted = item.option instanceof HTMLOptionElement;
-    const option = adopted ? item.option : new Option(item.label, item.value, false, selected);
+    const option = adopted ? item.option : new Option(item.label, item.value, false, false);
     if (!adopted)
       applyItemToOption(option, item);
     if (option.closest("select") !== source) {
+      option.selected = false;
       appendGrouped(source, option, item.group || "");
     }
-    if (selected && !option.selected)
-      option.selected = true;
     return option;
   }
 
@@ -3056,14 +3055,11 @@
         this.#applyFilter(this.#query);
       return option;
     }
-    #addOptionNode(rawItem, { selected = false } = {}) {
+    #addOptionNode(rawItem) {
       if (!this.isSelect)
         throw new TypeError("addOption() is only available for select-backed comboboxes");
       const item = this.#validateOptionItem(rawItem);
-      const option = appendCatalogOption(this, item, { selected });
-      if (selected)
-        this.#rememberSelection(option);
-      return option;
+      return appendCatalogOption(this, item);
     }
     #validateOptionItem(rawItem) {
       const item = toItem(rawItem, this.#fields());

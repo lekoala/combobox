@@ -841,7 +841,7 @@ toggle. Reaching `maxItems` never blocks a deselection; it only blocks additions
 - `remove(valueOrOption)` takes an exact `<option>` (e.g. the one behind a chip) or a
   string (the first selected occurrence in the current order).
 - `addOption()` always appends a new native option — it never dedupes by `value` — unless
-  `item.option` is passed, in which case that exact option is adopted. The addition is synchronous and immediately projected (unlike direct DOM mutation, which needs `sync()`). It owns the catalogue only and never runs the live-selection pipeline: use `select(item)` (or `select(combo.addOption(item))` when the exact new identity matters) for an authorized selection.
+  `item.option` is passed, in which case that exact option is adopted. A node already owned by the source keeps its native state exactly; a detached or foreign node is adopted as catalogue data without importing its previous live selectedness (`defaultSelected` and other node metadata stay with the node). The addition is synchronous and immediately projected (unlike direct DOM mutation, which needs `sync()`). It owns the catalogue only and never runs the live-selection pipeline: use `select(item)` (or `select(combo.addOption(item))` when the exact new identity matters) for an authorized selection.
 - The browser remains the native authority even during a catalogue mutation:
   appending the first option to an initially empty single `<select>` implicitly
   selects it, and the combobox projects that native selection. No synthetic
