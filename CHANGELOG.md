@@ -6,6 +6,8 @@ The changelog highlights user-facing changes rather than listing every build, de
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-12
+
 ### Changed
 
 - The public mutation contract is now explicit and smaller: `before*` events are cancellation-only decision points (except the documented cancelled-`beforefilter` filtering handoff), asynchronous creation preparation prepares data, confirmation or authorization rather than keeping a suspended local mutation, and the local native commit is synchronous once preparation settles.
@@ -262,7 +264,13 @@ The changelog highlights user-facing changes rather than listing every build, de
 - Native form values, validation, `input`/`change`, reset and progressive fallback, without a separate JavaScript form model.
 - ESM and classic browser builds, styling hooks, documentation, demos and browser tests.
 
-[Unreleased]: https://github.com/lekoala/combobox/compare/0.7.2...master
+[Unreleased]: https://github.com/lekoala/combobox/compare/0.9.0...master
+[0.9.0]: https://github.com/lekoala/combobox/compare/0.8.3...0.9.0
+[0.8.3]: https://github.com/lekoala/combobox/compare/0.8.2...0.8.3
+[0.8.2]: https://github.com/lekoala/combobox/compare/0.8.1...0.8.2
+[0.8.1]: https://github.com/lekoala/combobox/compare/0.8.0...0.8.1
+[0.8.0]: https://github.com/lekoala/combobox/compare/0.7.3...0.8.0
+[0.7.3]: https://github.com/lekoala/combobox/compare/0.7.2...0.7.3
 [0.7.2]: https://github.com/lekoala/combobox/compare/0.7.1...0.7.2
 [0.7.1]: https://github.com/lekoala/combobox/compare/0.7.0...0.7.1
 [0.7.0]: https://github.com/lekoala/combobox/compare/0.6.0...0.7.0

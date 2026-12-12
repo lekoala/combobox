@@ -1,4 +1,4 @@
-/*** @lekoala/combobox v0.8.3 - https://github.com/lekoala/combobox ***/
+/*** @lekoala/combobox v0.9.0 - https://github.com/lekoala/combobox ***/
 (() => {
   // src/helpers.js
   function hasOwn(object, key) {

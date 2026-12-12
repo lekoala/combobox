@@ -51,9 +51,22 @@ create: async (label) => ((await confirmDialog(`Add ${label}?`)) ? true : null),
   objects themselves as read-only too: mutation is not a supported way to
   update the catalogue or projection.
 - **`guards.remove` and `guards.clear` were removed.** `remove()` and
-  `clear()` are synchronous boolean mutations. Applications own asynchronous
-  confirmation: cancel the first synchronous `beforeremove`/`beforeclear`,
-  confirm, revalidate the selection that was shown, then retry the mutation.
+  `clear()` are synchronous boolean mutations, not promises: remove every
+  `await`/`then` around them and branch on the returned boolean. Applications
+  own asynchronous confirmation: cancel the first synchronous
+  `beforeremove`/`beforeclear`, confirm, revalidate the selection that was
+  shown, then retry the mutation.
+- **`observeSource` was removed.** The engine does not adopt arbitrary external
+  DOM mutations implicitly. Call `sync()` after catalogue/programmatic selection
+  mutations and `refresh()` after source naming, `disabled`/`readonly` or label
+  changes; durable structural replacement means dispose/rebuild.
+- **All `combobox:before*` events are cancellation-only.** Mutating the
+  combobox or starting another mutation/search from one is unsupported. The one
+  documented exception is a cancelled `beforefilter`, which transfers filtering
+  to the application (`setResults()`/`applyFilter()`).
+- **`combobox.abortController` is no longer exposed.** Use the read-only
+  `combobox.signal` for cancellable application work and `combobox.disposed`
+  for lifecycle status.
 - **`combobox:guarderror` was removed.** Creation failures use
   `combobox:createerror`.
 
