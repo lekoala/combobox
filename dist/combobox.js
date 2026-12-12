@@ -1104,7 +1104,7 @@
     #creationActive = false;
     #editEpoch = 0;
     #commitEpoch = 0;
-    #resetPending = false;
+    #pendingResets = 0;
     #closeEpoch = 0;
     #searchEpoch = 0;
     #boundLabelClicks = new WeakSet;
@@ -1671,18 +1671,25 @@
       document.addEventListener("reset", (event) => {
         if (event.target !== this.source.form)
           return;
-        this.#resetPending = true;
+        this.#pendingResets++;
+        let resetSettled = false;
+        const settleReset = () => {
+          if (resetSettled)
+            return;
+          resetSettled = true;
+          this.#pendingResets--;
+        };
         queueMicrotask(() => {
           if (!this.#alive())
             return;
           if (event.defaultPrevented)
-            this.#resetPending = false;
+            settleReset();
         });
         setTimeout(() => {
           if (!this.#alive())
             return;
           if (event.defaultPrevented) {
-            this.#resetPending = false;
+            settleReset();
             return;
           }
           this.#commitEpoch++;
@@ -1693,7 +1700,7 @@
           }
           this.#query = this.isSelect ? "" : this.source.value;
           this.refresh();
-          this.#resetPending = false;
+          settleReset();
         });
       }, { capture: true, signal });
     }
@@ -1964,7 +1971,7 @@
       const searchEpoch = ++this.#searchEpoch;
       this.#query = String(query ?? "");
       const closeEpoch = this.#closeEpoch;
-      const canShow = () => show && closeEpoch === this.#closeEpoch && !this.#resetPending;
+      const canShow = () => show && closeEpoch === this.#closeEpoch && !this.#pendingResets;
       this.#loadController?.abort();
       this.#loading = false;
       const before = emit(this.#inputEl(), "beforefilter", {
@@ -1973,11 +1980,11 @@
         source: this.source,
         reason
       }, { cancelable: true });
-      if (before.defaultPrevented || !this.#alive() || this.#resetPending)
+      if (before.defaultPrevented || !this.#alive() || this.#pendingResets)
         return;
       if (this.#shouldLoad(this.#query)) {
         await this.#load(this.#query, { debounce: reason === "input", show: canShow });
-        if (!this.#alive() || searchEpoch !== this.#searchEpoch || this.#resetPending)
+        if (!this.#alive() || searchEpoch !== this.#searchEpoch || this.#pendingResets)
           return;
       } else {
         if (typeof this.options.load === "function")
@@ -2049,7 +2056,7 @@
         combobox: this,
         signal
       }, { cancelable: true });
-      if (before.defaultPrevented || signal.aborted || !this.#alive() || this.#resetPending)
+      if (before.defaultPrevented || signal.aborted || !this.#alive() || this.#pendingResets)
         return false;
       this.#loading = true;
       this.#renderList();
@@ -2063,7 +2070,7 @@
           source: this.source,
           input: this.#inputEl()
         });
-        if (signal.aborted || !this.#alive() || this.#resetPending)
+        if (signal.aborted || !this.#alive() || this.#pendingResets)
           return false;
         const items = Array.isArray(result) ? result : result?.items;
         if (items) {
@@ -2079,7 +2086,7 @@
         return true;
       } catch (error) {
         const caught = error;
-        if (signal.aborted || !this.#alive() || this.#resetPending || caught?.name === "AbortError")
+        if (signal.aborted || !this.#alive() || this.#pendingResets || caught?.name === "AbortError")
           return false;
         this.#loadError = caught;
         emit(this.source, "combobox:loaderror", {
@@ -2156,7 +2163,7 @@
         this.clearResults();
       if (this.#filteredItems === projected)
         this.#applyFilter(this.#query);
-      if (before.defaultPrevented || this.#resetPending)
+      if (before.defaultPrevented || this.#pendingResets)
         return;
       emit(this.#inputEl(), "filter", {
         query: this.#query,
@@ -2483,7 +2490,7 @@
     }
     #captureAuthority() {
       const commit = this.#commitEpoch;
-      return () => this.#alive() && !this.#resetPending && this.#commitEpoch === commit;
+      return () => this.#alive() && !this.#pendingResets && this.#commitEpoch === commit;
     }
     #commitItemSelection(option, item, { keepQuery = false, finalize = undefined, leaving = false, closeEpoch = undefined } = {}) {
       if (this.isSelect && option)
@@ -2891,7 +2898,7 @@
       let batchCommitEpoch = this.#commitEpoch;
       const batchEditEpoch = this.#editEpoch;
       const batchInputValue = input.value;
-      const batchIsCurrent = () => this.#alive() && !this.#resetPending && this.#commitEpoch === batchCommitEpoch && this.#editEpoch === batchEditEpoch && input.value === batchInputValue;
+      const batchIsCurrent = () => this.#alive() && !this.#pendingResets && this.#commitEpoch === batchCommitEpoch && this.#editEpoch === batchEditEpoch && input.value === batchInputValue;
       const applyEntry = (entry) => {
         if (!batchIsCurrent())
           return { stop: true, result: null };
@@ -3059,7 +3066,7 @@
       return selection !== false && selection.committed;
     }
     remove(valueOrOption) {
-      if (!this.isSelect || this.#resetPending || !this.#alive())
+      if (!this.isSelect || this.#pendingResets || !this.#alive())
         return false;
       const option = valueOrOption instanceof HTMLOptionElement ? valueOrOption : this.#selectedOptionsInOrder().find((entry) => entry.value === String(valueOrOption));
       if (!option)
@@ -3067,7 +3074,7 @@
       return this.#removeOption(option);
     }
     #removeOption(option, { finalize = undefined } = {}) {
-      if (this.#resetPending || !this.#alive() || !this.#isRemovable(option))
+      if (this.#pendingResets || !this.#alive() || !this.#isRemovable(option))
         return false;
       const item = optionToItem(option);
       const before = emit(this.source, "combobox:beforeremove", { combobox: this, item }, { cancelable: true });
@@ -3085,7 +3092,7 @@
       return option.selected && option.closest("select") === this.#selectSource() && !isOptionDisabled(option);
     }
     clear() {
-      if (this.#resetPending || !this.#alive())
+      if (this.#pendingResets || !this.#alive())
         return false;
       if (!this.isSelect) {
         if (!this.source.value)
@@ -3133,7 +3140,7 @@
       return this.#selectedOptionsInOrder().map((option) => optionToItem(option));
     }
     move(itemOrValue, index) {
-      if (this.mode !== "enhanced" || !this.isMultiple || this.options.selectionOrder !== "selected" || !this.#alive() || this.#resetPending)
+      if (this.mode !== "enhanced" || !this.isMultiple || this.options.selectionOrder !== "selected" || !this.#alive() || this.#pendingResets)
         return false;
       this.#selectionOrder = this.#selectedOptionsInOrder();
       const option = itemOrValue instanceof HTMLOptionElement ? itemOrValue : this.#selectionOrder.find((entry) => entry.value === String(itemOrValue));
@@ -3144,7 +3151,7 @@
         return false;
       const { order: nextOrder, from, to } = moved;
       const before = emit(this.source, "combobox:beforereorder", { combobox: this, value: option.value, from, to }, { cancelable: true });
-      if (before.defaultPrevented || !this.#alive() || this.#resetPending)
+      if (before.defaultPrevented || !this.#alive() || this.#pendingResets)
         return false;
       const valueChanged = nextOrder.some((entry, position) => entry.value !== this.#selectionOrder[position]?.value);
       this.#selectionOrder = nextOrder;
@@ -3170,7 +3177,7 @@
       const pending = this.#load(this.#query, { cursor, append: true, debounce: false });
       const controller = this.#loadController;
       const loaded = await pending;
-      if (!this.#alive() || this.#resetPending || searchEpoch !== this.#searchEpoch || controller !== this.#loadController || controller?.signal.aborted)
+      if (!this.#alive() || this.#pendingResets || searchEpoch !== this.#searchEpoch || controller !== this.#loadController || controller?.signal.aborted)
         return false;
       this.#applyFilter(this.#query);
       return loaded;
@@ -3219,7 +3226,7 @@
       this.#inputEl().value = selected?.value ? selected.label : "";
     }
     show() {
-      if (this.mode !== "enhanced" || !this.#alive() || this.#resetPending || this.isOpen())
+      if (this.mode !== "enhanced" || !this.#alive() || this.#pendingResets || this.isOpen())
         return false;
       if (openCombobox && openCombobox !== this) {
         openCombobox.hide();
@@ -3227,7 +3234,7 @@
           return false;
       }
       const before = emit(this.source, "combobox:beforeopen", { combobox: this }, { cancelable: true });
-      if (before.defaultPrevented || !this.#alive() || this.#resetPending)
+      if (before.defaultPrevented || !this.#alive() || this.#pendingResets)
         return false;
       this.#picker.open(this.options.coordinateSpace === "document" ? "document" : "viewport", this.#inputEl());
       this.#inputEl().setAttribute("aria-expanded", "true");

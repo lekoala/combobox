@@ -220,6 +220,56 @@ test.describe("Reset and durable selections", () => {
     });
   });
 
+  test("a cancelled overlapping reset does not release an effective reset authority", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
+    const state = await page.evaluate(async () => {
+      const form = document.createElement("form");
+      const source = document.createElement("select");
+      source.id = "overlap-reset";
+      source.multiple = true;
+      source.innerHTML = `<option value="1" selected>Apple</option><option value="2">Banana</option>`;
+      form.append(source);
+      const input = document.createElement("input");
+      input.dataset.filterFor = source.id;
+      // Keep the typed intent identical across the native reset: without this
+      // default the reset itself clears the input and invalidates creation for
+      // an unrelated reason before the overlapping-reset authority is tested.
+      input.setAttribute("value", "B");
+      document.body.append(input, form);
+      let release;
+      let started;
+      const ready = new Promise((resolve) => {
+        started = resolve;
+      });
+      const combo = new Combobox(source, {
+        create: () =>
+          new Promise((resolve) => {
+            release = () => resolve({ value: "B", label: "B" });
+            started();
+          }),
+      });
+      combo.input.value = "B";
+      await combo.search("B", { show: true });
+      combo.input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+      await ready;
+
+      form.reset();
+      form.addEventListener("reset", (event) => event.preventDefault(), { once: true });
+      form.reset();
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+
+      return {
+        options: Array.from(source.options, (option) => option.value),
+        selected: Array.from(source.selectedOptions, (option) => option.value),
+        input: combo.input.value,
+      };
+    });
+    expect(state).toEqual({ options: ["1", "2"], selected: ["1"], input: "" });
+  });
+
   test("a cancelled reset does not invalidate a pending creation", async ({ page }) => {
     test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
     const state = await page.evaluate(async () => {

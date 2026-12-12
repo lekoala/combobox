@@ -114,7 +114,7 @@ field protects one narrow authority or interaction transition:
 | `#editEpoch` | typed-input intent | incremented by user edits and reset invalidation | retained for stale creation/token detection; equality/inequality checks only |
 | `#commitEpoch` | native value authority | produced by each mutation commit and reset invalidation | retained; exact-epoch ownership checks only, never arithmetic across epochs |
 | `#searchEpoch`, `#closeEpoch` | picker query/open intent | written by search/show/hide and close interactions | retained because picker visibility and value commits are different authorities |
-| `#resetPending` | native form-reset timing window | set from reset notification until native state is re-read | retained because the browser applies reset state asynchronously |
+| `#pendingResets` | overlapping native form-reset timing windows | incremented from each reset notification until that reset is cancelled or its native state is re-read | retained because the browser applies reset state asynchronously and a cancelled reset must not release another reset |
 | `#suppressFocusOpen` | synchronous focus redirection after chip removal | set and cleared inside one `focus()` call | split from blur creation; blur state is now operation-scoped |
 | `#suppressInputEvent`, `#sourceChangeEvents` | projection/native echo suppression | synchronous commit/projection paths only | retained as reentrant-write guards, not asynchronous authority |
 

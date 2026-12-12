@@ -488,10 +488,10 @@ export class Combobox {
   #editEpoch = 0;
   #commitEpoch = 0;
 
-  // Set synchronously when a form reset starts and cleared once the reset has
-  // either been cancelled or re-read the native state. While pending, no
-  // asynchronous operation may commit or reopen the picker.
-  #resetPending = false;
+  // Counted synchronously when each form reset starts and released once that
+  // reset has either been cancelled or re-read the native state. While any
+  // reset is pending, no asynchronous operation may commit or reopen the picker.
+  #pendingResets = 0;
 
   // Bumped by every close intent (including one while still debouncing) and
   // every externally observed popover close. A pending search whose `show`
@@ -1592,14 +1592,23 @@ export class Combobox {
         // 1. Synchronous gate: no asynchronous intent may commit while the
         // reset is still being evaluated, even if the resulting selection is
         // identical (the reset restores A while a creation of B is pending).
-        this.#resetPending = true;
+        // Overlapping resets each own one count: a cancelled reset must never
+        // release the gate of another reset still awaiting its native result.
+        this.#pendingResets++;
+        let resetSettled = false;
+        const settleReset = () => {
+          if (resetSettled) return;
+          resetSettled = true;
+          this.#pendingResets--;
+        };
 
-        // 2. Unblock as early as possible when cancellation is already visible
-        // (the form.reset() path). During native button activation a microtask
-        // may still run before later cancellation listeners, so this is not decisive.
+        // 2. Unblock this reset as early as possible when cancellation is
+        // already visible (the form.reset() path). During native button
+        // activation a microtask may still run before later cancellation
+        // listeners, so this is not decisive.
         queueMicrotask(() => {
           if (!this.#alive()) return;
-          if (event.defaultPrevented) this.#resetPending = false;
+          if (event.defaultPrevented) settleReset();
         });
 
         // 3. A real task, not a microtask: when the reset event returns to the
@@ -1610,7 +1619,7 @@ export class Combobox {
         setTimeout(() => {
           if (!this.#alive()) return;
           if (event.defaultPrevented) {
-            this.#resetPending = false;
+            settleReset();
             return;
           }
           this.#commitEpoch++;
@@ -1622,7 +1631,7 @@ export class Combobox {
           }
           this.#query = this.isSelect ? "" : this.source.value;
           this.refresh();
-          this.#resetPending = false;
+          settleReset();
         });
       },
       { capture: true, signal },
@@ -1984,7 +1993,7 @@ export class Combobox {
     const searchEpoch = ++this.#searchEpoch;
     this.#query = String(query ?? "");
     const closeEpoch = this.#closeEpoch;
-    const canShow = () => show && closeEpoch === this.#closeEpoch && !this.#resetPending;
+    const canShow = () => show && closeEpoch === this.#closeEpoch && !this.#pendingResets;
     // A new search intent supersedes any pending remote one, even when
     // beforefilter is cancelled below: a stale response must never overwrite
     // results the application supplies from its handler.
@@ -2005,11 +2014,11 @@ export class Combobox {
 
     // Open UI semantics: cancel beforefilter and script fully owns filtering.
     // Without cancellation the event is not a mutation/reentrancy seam.
-    if (before.defaultPrevented || !this.#alive() || this.#resetPending) return;
+    if (before.defaultPrevented || !this.#alive() || this.#pendingResets) return;
 
     if (this.#shouldLoad(this.#query)) {
       await this.#load(this.#query, { debounce: reason === "input", show: canShow });
-      if (!this.#alive() || searchEpoch !== this.#searchEpoch || this.#resetPending) return;
+      if (!this.#alive() || searchEpoch !== this.#searchEpoch || this.#pendingResets) return;
     } else {
       // A local query should not keep stale remote results around.
       if (typeof this.options.load === "function") this.clearResults();
@@ -2125,7 +2134,7 @@ export class Combobox {
       },
       { cancelable: true },
     );
-    if (before.defaultPrevented || signal.aborted || !this.#alive() || this.#resetPending) return false;
+    if (before.defaultPrevented || signal.aborted || !this.#alive() || this.#pendingResets) return false;
 
     this.#loading = true;
     this.#renderList();
@@ -2139,7 +2148,7 @@ export class Combobox {
         source: this.source,
         input: this.#inputEl(),
       });
-      if (signal.aborted || !this.#alive() || this.#resetPending) return false;
+      if (signal.aborted || !this.#alive() || this.#pendingResets) return false;
 
       const items = Array.isArray(result) ? result : result?.items;
       if (items) {
@@ -2158,7 +2167,7 @@ export class Combobox {
       return true;
     } catch (error) {
       const caught = /** @type {any} */ (error);
-      if (signal.aborted || !this.#alive() || this.#resetPending || caught?.name === "AbortError")
+      if (signal.aborted || !this.#alive() || this.#pendingResets || caught?.name === "AbortError")
         return false;
       // The error row mirrors loading: it replaces the list for this query and
       // is cleared by the next successful load or local search. Long-lived
@@ -2301,7 +2310,7 @@ export class Combobox {
     // synchronously. The commit still owns exactly one fallback projection;
     // it must not repaint over that explicit projection.
     if (this.#filteredItems === projected) this.#applyFilter(this.#query);
-    if (before.defaultPrevented || this.#resetPending) return;
+    if (before.defaultPrevented || this.#pendingResets) return;
     emit(this.#inputEl(), "filter", {
       query: this.#query,
       combobox: this,
@@ -2805,7 +2814,7 @@ export class Combobox {
    */
   #captureAuthority() {
     const commit = this.#commitEpoch;
-    return () => this.#alive() && !this.#resetPending && this.#commitEpoch === commit;
+    return () => this.#alive() && !this.#pendingResets && this.#commitEpoch === commit;
   }
 
   /**
@@ -3447,7 +3456,7 @@ export class Combobox {
     // commits produced by the batch itself advance batchCommitEpoch.
     const batchIsCurrent = () =>
       this.#alive() &&
-      !this.#resetPending &&
+      !this.#pendingResets &&
       this.#commitEpoch === batchCommitEpoch &&
       this.#editEpoch === batchEditEpoch &&
       input.value === batchInputValue;
@@ -3718,7 +3727,7 @@ export class Combobox {
    * @returns {boolean}
    */
   remove(valueOrOption) {
-    if (!this.isSelect || this.#resetPending || !this.#alive()) return false;
+    if (!this.isSelect || this.#pendingResets || !this.#alive()) return false;
     // An exact option is authoritative (the chip a user clicked); a bare value
     // resolves to the first selected occurrence in the current order.
     const option =
@@ -3738,7 +3747,7 @@ export class Combobox {
    * @returns {boolean}
    */
   #removeOption(option, { finalize = undefined } = {}) {
-    if (this.#resetPending || !this.#alive() || !this.#isRemovable(option)) return false;
+    if (this.#pendingResets || !this.#alive() || !this.#isRemovable(option)) return false;
     const item = optionToItem(option);
     const before = emit(this.source, "combobox:beforeremove", { combobox: this, item }, { cancelable: true });
     // The gate is cancellation-only; it is not a supported mutation point.
@@ -3771,7 +3780,7 @@ export class Combobox {
    * @returns {boolean}
    */
   clear() {
-    if (this.#resetPending || !this.#alive()) return false;
+    if (this.#pendingResets || !this.#alive()) return false;
     if (!this.isSelect) {
       if (!this.source.value) return false;
       const before = emit(this.source, "combobox:beforeclear", { combobox: this }, { cancelable: true });
@@ -3837,7 +3846,7 @@ export class Combobox {
       !this.isMultiple ||
       this.options.selectionOrder !== "selected" ||
       !this.#alive() ||
-      this.#resetPending
+      this.#pendingResets
     )
       return false;
     // Work on the reconciled model, exactly what getSelectedValues() reports.
@@ -3860,7 +3869,7 @@ export class Combobox {
       { combobox: this, value: option.value, from, to },
       { cancelable: true },
     );
-    if (before.defaultPrevented || !this.#alive() || this.#resetPending) return false;
+    if (before.defaultPrevented || !this.#alive() || this.#pendingResets) return false;
     const valueChanged = nextOrder.some(
       (entry, position) => entry.value !== this.#selectionOrder[position]?.value,
     );
@@ -3889,7 +3898,7 @@ export class Combobox {
     const loaded = await pending;
     if (
       !this.#alive() ||
-      this.#resetPending ||
+      this.#pendingResets ||
       searchEpoch !== this.#searchEpoch ||
       controller !== this.#loadController ||
       controller?.signal.aborted
@@ -3949,13 +3958,13 @@ export class Combobox {
   }
 
   show() {
-    if (this.mode !== "enhanced" || !this.#alive() || this.#resetPending || this.isOpen()) return false;
+    if (this.mode !== "enhanced" || !this.#alive() || this.#pendingResets || this.isOpen()) return false;
     if (openCombobox && openCombobox !== this) {
       openCombobox.hide();
       if (openCombobox?.isOpen()) return false;
     }
     const before = emit(this.source, "combobox:beforeopen", { combobox: this }, { cancelable: true });
-    if (before.defaultPrevented || !this.#alive() || this.#resetPending) return false;
+    if (before.defaultPrevented || !this.#alive() || this.#pendingResets) return false;
 
     // The picker freezes the coordinate model for this opening: style.position
     // and the coordinate space must agree and must not drift mid-opening. A

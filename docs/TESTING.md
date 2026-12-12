@@ -346,6 +346,7 @@ These mirror the concrete DOM-change regression scenarios captured in REFERENCES
 - [x] invalid directs focus to interaction input.
 - [x] form reset restores initial selections, input/query/filter state and chips.
 - [x] cancelling a real native reset button invalidates nothing and does not block later search or `clear()`.
+- [x] a cancelled overlapping reset does not release the authority gate of an effective reset.
 - [x] `clear()` is a native no-op without value events when single-select snapback leaves the exact same option selected.
 - [x] source input `pattern` remains authoritative for free-form mode (`forms.spec.js` `#pat` case).
 - [x] FormData contains source `name` once/multiple as expected (source-order assertion in `order.spec.js`).
