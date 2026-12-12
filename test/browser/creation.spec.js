@@ -43,6 +43,70 @@ test.describe("Internal blur and async creation completion", () => {
     expect(state).toEqual({ open: false, loadingRows: 0, input: "New", values: ["1"] });
   });
 
+  test("a successful async creation does not reopen a picker closed with Escape while pending", async ({
+    page,
+  }) => {
+    await page.evaluate(() => {
+      const source = document.getElementById("tags");
+      window.releaseEscapeCreate = null;
+      window.escapeCreateStarted = false;
+      new Combobox(source, {
+        create: (label) =>
+          new Promise((resolve) => {
+            window.escapeCreateStarted = true;
+            window.releaseEscapeCreate = () => resolve({ value: label, label });
+          }),
+      });
+    });
+    const input = page.locator("#tags + .cb-control .cb-input");
+    await input.pressSequentially("New");
+    await input.press("Enter");
+    await page.waitForFunction(() => window.escapeCreateStarted);
+    await input.press("Escape");
+    await page.waitForTimeout(20);
+    const closed = await page.evaluate(() => !Combobox.getInstance(document.getElementById("tags")).isOpen());
+    await page.evaluate(() => window.releaseEscapeCreate());
+    await page.waitForTimeout(40);
+    const state = await page.evaluate(() => {
+      const combo = Combobox.getInstance(document.getElementById("tags"));
+      return { open: combo.isOpen(), selected: combo.getSelectedValues(), input: combo.input.value };
+    });
+    expect(closed).toBe(true);
+    expect(state).toEqual({ open: false, selected: ["1", "New"], input: "" });
+  });
+
+  test("a disabled created item is refused before materialization", async ({ page }) => {
+    const state = await page.evaluate(async () => {
+      const source = document.getElementById("tags");
+      const combo = new Combobox(source, {
+        create: (label) => ({ value: label, label, disabled: true }),
+      });
+      const events = [];
+      for (const type of ["input", "change", "combobox:create"])
+        source.addEventListener(type, () => events.push(type));
+      combo.input.value = "Blocked";
+      await combo.search("Blocked", { show: true });
+      combo.input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return {
+        options: Array.from(source.options, (option) => option.value),
+        selected: Array.from(source.selectedOptions, (option) => option.value),
+        formData: new FormData(source.form).getAll(source.name),
+        input: combo.input.value,
+        events,
+      };
+    });
+    expect(state).toEqual({
+      options: ["1", "2", "3"],
+      selected: ["1"],
+      formData: ["1"],
+      input: "Blocked",
+      events: [],
+    });
+  });
+
   for (const target of ["chip", "remove", "button"]) {
     test(`closed picker internal blur to ${target} keeps uncreated text`, async ({ page }) => {
       await page.evaluate(() => {

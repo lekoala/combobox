@@ -538,7 +538,9 @@ authority; a newer edit, selection, effective reset or disposal wins and the
 stale preparation commits nothing. The selection commit owns the post-commit
 picker transition (search, close or exact active-row restoration) before the
 native notifications; no `hide`, `search`, `restorePosition` or query cleanup
-belonging to that operation is allowed after them. The fallback Add control
+belonging to that operation is allowed after them. Closing the picker during
+asynchronous preparation is picker intent, not value cancellation: the commit
+may still happen, but it must not reopen the picker. The fallback Add control
 shares this primitive and only owns its own input cleanup. Tokens are strictly
 sequential within one batch; they are not queued across batches. An asynchronous
 batch carries its original typed intent plus the commit epoch produced by its

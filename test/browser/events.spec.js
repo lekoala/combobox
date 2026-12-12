@@ -216,6 +216,37 @@ test.describe("Native value events", () => {
         formData: "a",
       });
     });
+
+    test("clear() emits nothing when the native single-select snapback leaves the same value", async ({
+      page,
+    }) => {
+      await setup(page, FEATURES);
+      test.skip(!(await modernSupported(page)), MODERN);
+      const state = await page.evaluate(async () => {
+        const form = document.createElement("form");
+        const select = document.createElement("select");
+        select.name = "s";
+        select.innerHTML = `<option value="a">A</option><option value="b">B</option>`;
+        form.append(select);
+        document.body.append(form);
+        const combo = Combobox.getOrCreateInstance(select);
+        const events = [];
+        for (const type of ["input", "change", "combobox:clear"])
+          select.addEventListener(type, () => events.push(type));
+        const result = combo.clear();
+        const stateAfter = {
+          result,
+          events,
+          value: select.value,
+          index: select.selectedIndex,
+          formData: new FormData(form).get("s"),
+        };
+        combo.dispose();
+        form.remove();
+        return stateAfter;
+      });
+      expect(state).toEqual({ result: false, events: [], value: "a", index: 0, formData: "a" });
+    });
   });
 });
 

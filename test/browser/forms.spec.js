@@ -263,6 +263,37 @@ test.describe("Reset and durable selections", () => {
     expect(state.input).toBe("");
   });
 
+  test("a cancelled native reset button does not block later search or clear", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
+    await page.evaluate(() => {
+      const source = document.getElementById("tags");
+      source.form.addEventListener("reset", (event) => event.preventDefault(), { once: true });
+      const button = document.createElement("button");
+      button.type = "reset";
+      button.id = "native-reset";
+      button.textContent = "Reset";
+      source.form.append(button);
+      Combobox.getOrCreateInstance(source).select("2");
+    });
+
+    await page.locator("#native-reset").click();
+    await page.waitForTimeout(40);
+    const state = await page.evaluate(async () => {
+      const source = document.getElementById("tags");
+      const combo = Combobox.getInstance(source);
+      const before = combo.getSelectedValues();
+      const cleared = combo.clear();
+      await combo.search("Banana", { show: false, reason: "api" });
+      return {
+        before,
+        cleared,
+        afterClear: combo.getSelectedValues(),
+        filtered: combo.filteredItems.map((item) => item.value),
+      };
+    });
+    expect(state).toEqual({ before: ["1", "2"], cleared: true, afterClear: [], filtered: ["2"] });
+  });
+
   test("toggle removal cannot bypass a pending form reset", async ({ page }) => {
     test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
     const state = await page.evaluate(async () => {

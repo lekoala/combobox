@@ -1594,10 +1594,20 @@ export class Combobox {
         // identical (the reset restores A while a creation of B is pending).
         this.#resetPending = true;
 
-        // 2. `defaultPrevented` is only final once the event dispatch has
-        // completed, so a microtask is the first point where a cancelled reset
-        // can be distinguished from an effective one.
+        // 2. Unblock as early as possible when cancellation is already visible
+        // (the form.reset() path). During native button activation a microtask
+        // may still run before later cancellation listeners, so this is not decisive.
         queueMicrotask(() => {
+          if (!this.#alive()) return;
+          if (event.defaultPrevented) this.#resetPending = false;
+        });
+
+        // 3. A real task, not a microtask: when the reset event returns to the
+        // button's native activation code the JS stack is empty, so a microtask
+        // can run before the cancellation listeners have finished. Only a task
+        // knows the final defaultPrevented state and can re-read the effective
+        // native selection. A cancelled reset invalidates nothing.
+        setTimeout(() => {
           if (!this.#alive()) return;
           if (event.defaultPrevented) {
             this.#resetPending = false;
@@ -1606,15 +1616,6 @@ export class Combobox {
           this.#commitEpoch++;
           // Also bumps #searchEpoch and aborts any in-flight load.
           this.clearResults();
-        });
-
-        // 3. A real task, not a microtask: when the reset event returns to the
-        // button's native activation code the JS stack is empty, so a microtask
-        // would run *before* the browser restores defaultSelected. Only a task
-        // can re-read the effective native selection.
-        setTimeout(() => {
-          if (!this.#alive()) return;
-          if (event.defaultPrevented) return;
           if (this.isSelect) {
             this.#selectionOrder = Array.from(this.#selectSource().selectedOptions);
             this.#inputEl().value = "";
@@ -2268,9 +2269,10 @@ export class Combobox {
    * itself already owns the projection, so a cancelled beforefilter cannot
    * leave the list stale: cancellation keeps the application-owned result
    * store intact and suppresses only the notification/opening side effects.
+   * @param {{ show?: boolean }} [options]
    * @returns {void}
    */
-  #projectLocalSelectFilter() {
+  #projectLocalSelectFilter({ show = true } = {}) {
     // This post-selection projection is the newest picker intent. Like a
     // normal search, it supersedes a remote response still in flight even
     // when the application cancels the filtering handoff below.
@@ -2306,7 +2308,7 @@ export class Combobox {
       items: this.#filteredItems,
       source: this.source,
     });
-    if (closeEpoch === this.#closeEpoch) this.show();
+    if (show && closeEpoch === this.#closeEpoch) this.show();
   }
 
   /* ---------------------------------------------------------------------- */
@@ -2704,7 +2706,7 @@ export class Combobox {
 
   /**
    * @param {import("./helpers.js").ComboboxItem} item
-   * @param {{ materialize?: boolean, keepQuery?: boolean, finalize?: () => void, leaving?: boolean }} [options] `keepQuery`
+   * @param {{ materialize?: boolean, keepQuery?: boolean, finalize?: () => void, leaving?: boolean, closeEpoch?: number }} [options] `keepQuery`
    *   is an intent argument for toggleSelected row activation (Enter/click/Tab
    *   on a visible row): the filter text is kept and the new state is
    *   reflected with refresh() instead of a new search. Never an instance
@@ -2712,7 +2714,16 @@ export class Combobox {
    * @returns {SelectionCommit | false} The commit result, or false when the
    *   item was already selected / ineligible.
    */
-  #selectItem(item, { materialize = true, keepQuery = false, finalize = undefined, leaving = false } = {}) {
+  #selectItem(
+    item,
+    {
+      materialize = true,
+      keepQuery = false,
+      finalize = undefined,
+      leaving = false,
+      closeEpoch = undefined,
+    } = {},
+  ) {
     if (item.disabled) return false;
 
     let option = null;
@@ -2747,7 +2758,7 @@ export class Combobox {
       return false;
     }
 
-    return this.#commitItemSelection(option, item, { keepQuery, finalize, leaving });
+    return this.#commitItemSelection(option, item, { keepQuery, finalize, leaving, closeEpoch });
   }
 
   /**
@@ -2807,14 +2818,21 @@ export class Combobox {
    * @param {import("./helpers.js").ComboboxItem} item
    * @param {HTMLOptionElement | null} option Exact option to select, or null
    *   to materialize one after the gate (select-backed only)
-   * @param {{ keepQuery?: boolean, finalize?: () => void, leaving?: boolean }} [options]
+   * @param {{ keepQuery?: boolean, finalize?: () => void, leaving?: boolean, closeEpoch?: number }} [options]
    * @returns {SelectionCommit}
    */
-  #commitItemSelection(option, item, { keepQuery = false, finalize = undefined, leaving = false } = {}) {
+  #commitItemSelection(
+    option,
+    item,
+    { keepQuery = false, finalize = undefined, leaving = false, closeEpoch = undefined } = {},
+  ) {
     if (this.isSelect && option) item = { ...item, option, selected: true };
-    // Commit preconditions are evaluated before the synchronous gate. The
-    // gate is cancellation-only; mutating the component from it is unsupported
-    // rather than something the engine reconciles afterwards.
+    // Commit preconditions are evaluated before the synchronous gate. A
+    // disabled item cannot become a submittable value, including when it would
+    // be materialized below. The gate is cancellation-only; mutating the
+    // component from it is unsupported rather than something the engine
+    // reconciles afterwards.
+    if (item.disabled) return { committed: false, blockedBy: "ineligible", commitEpoch: this.#commitEpoch };
     if (
       this.isSelect &&
       option &&
@@ -2883,8 +2901,11 @@ export class Combobox {
             } else if (this.#closeOnSelect()) this.hide();
             else if (snapshot) {
               this.#restorePosition(snapshot);
-            } else if (localSelectFilter) this.#projectLocalSelectFilter();
-            else this.search("", { show: true, reason: "select" });
+            } else {
+              const showAfterCommit = closeEpoch === undefined || closeEpoch === this.#closeEpoch;
+              if (localSelectFilter) this.#projectLocalSelectFilter({ show: showAfterCommit });
+              else this.search("", { show: showAfterCommit, reason: "select" });
+            }
             finalize?.();
           },
           { deferFilter: localSelectFilter },
@@ -2945,8 +2966,11 @@ export class Combobox {
     const term = String(label ?? "").trim();
     if (!term) return null;
 
-    // Captured before starting the single-flight creation operation.
+    // Captured before starting the single-flight creation operation. The
+    // close epoch is not value authority: closing the picker never cancels
+    // creation, but it must prevent a late asynchronous commit from reopening it.
     const isCurrent = this.#creationIntent(input);
+    const closeEpoch = this.#closeEpoch;
     // Mutation-specific cleanup is committed with the mutation itself, before
     // its native notifications. The fallback has no picker projection to clear
     // its Add control; enhanced creation clears the consumed draft after the
@@ -2995,7 +3019,7 @@ export class Combobox {
         if (!token && !this.#canCreate(term, input)) return null;
         // #selectItem owns the full UI for a fresh selection and reports the
         // authority its commit produced.
-        const selection = this.#selectItem(existing, { keepQuery: token, finalize, leaving });
+        const selection = this.#selectItem(existing, { keepQuery: token, finalize, leaving, closeEpoch });
         if (selection === false || !selection.committed) return null;
         return {
           kind: "selected",
@@ -3013,6 +3037,7 @@ export class Combobox {
         createdFinalize,
         leaving,
         intent: isCurrent,
+        closeEpoch,
       });
     };
 
@@ -3131,7 +3156,7 @@ export class Combobox {
    * identical on every path.
    * @param {string} label
    * @param {HTMLInputElement} input
-   * @param {{ fallback?: boolean, token?: boolean, finalize?: () => void, createdFinalize?: () => void, leaving?: boolean, intent: () => boolean }} options
+   * @param {{ fallback?: boolean, token?: boolean, finalize?: () => void, createdFinalize?: () => void, leaving?: boolean, intent: () => boolean, closeEpoch?: number }} options
    * @returns {CreationOutcome | Promise<CreationOutcome | null> | null}
    */
   #runCreation(
@@ -3144,6 +3169,7 @@ export class Combobox {
       createdFinalize = undefined,
       leaving = false,
       intent,
+      closeEpoch = undefined,
     },
   ) {
     /** @type {(() => void) | null} */
@@ -3168,6 +3194,7 @@ export class Combobox {
         finalize,
         createdFinalize,
         leaving,
+        closeEpoch,
       });
     };
     const fail = (/** @type {any} */ error) => {
@@ -3244,14 +3271,20 @@ export class Combobox {
    * @param {string} label
    * @param {any} result
    * @param {() => boolean} isCurrent
-   * @param {{ token?: boolean, finalize?: () => void, createdFinalize?: () => void, leaving?: boolean }} options
+   * @param {{ token?: boolean, finalize?: () => void, createdFinalize?: () => void, leaving?: boolean, closeEpoch?: number }} options
    * @returns {CreationOutcome | null}
    */
   #finishCreatedResult(
     label,
     result,
     isCurrent,
-    { token = false, finalize = undefined, createdFinalize = undefined, leaving = false },
+    {
+      token = false,
+      finalize = undefined,
+      createdFinalize = undefined,
+      leaving = false,
+      closeEpoch = undefined,
+    },
   ) {
     if (!result) return null;
     /** @type {import("./helpers.js").ComboboxItem} */
@@ -3277,7 +3310,11 @@ export class Combobox {
       if (isOptionDisabled(option)) return null;
       let commitEpoch = this.#commitEpoch;
       if (!option.selected) {
-        const selection = this.#commitItemSelection(option, appeared, { keepQuery: token, finalize });
+        const selection = this.#commitItemSelection(option, appeared, {
+          keepQuery: token,
+          finalize,
+          closeEpoch,
+        });
         if (!selection.committed) return null;
         commitEpoch = selection.commitEpoch;
       }
@@ -3297,6 +3334,7 @@ export class Combobox {
     const selection = this.#commitItemSelection(null, created, {
       keepQuery: token,
       leaving,
+      closeEpoch,
       finalize: () => {
         finalize?.();
         createdFinalize?.();
@@ -3754,7 +3792,16 @@ export class Combobox {
     if (before.defaultPrevented || !this.#alive()) return false;
     const selected = clearable();
     if (!selected.length) return false;
+    const beforeSelection = Array.from(this.#selectSource().selectedOptions);
     for (const option of selected) option.selected = false;
+    const afterSelection = Array.from(this.#selectSource().selectedOptions);
+    // A single select snaps back to its first option. When that is the option
+    // already selected, clearing is a native no-op rather than a value mutation.
+    if (
+      beforeSelection.length === afterSelection.length &&
+      beforeSelection.every((option, index) => option === afterSelection[index])
+    )
+      return false;
     this.#selectionOrder = this.#selectionOrder.filter((option) => option.selected);
     this.#commit();
     if (!this.#alive()) return true;

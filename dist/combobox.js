@@ -1675,18 +1675,18 @@
         queueMicrotask(() => {
           if (!this.#alive())
             return;
+          if (event.defaultPrevented)
+            this.#resetPending = false;
+        });
+        setTimeout(() => {
+          if (!this.#alive())
+            return;
           if (event.defaultPrevented) {
             this.#resetPending = false;
             return;
           }
           this.#commitEpoch++;
           this.clearResults();
-        });
-        setTimeout(() => {
-          if (!this.#alive())
-            return;
-          if (event.defaultPrevented)
-            return;
           if (this.isSelect) {
             this.#selectionOrder = Array.from(this.#selectSource().selectedOptions);
             this.#inputEl().value = "";
@@ -2138,7 +2138,7 @@
         return true;
       return this.#canCreate(value, this.#inputEl());
     }
-    #projectLocalSelectFilter() {
+    #projectLocalSelectFilter({ show = true } = {}) {
       ++this.#searchEpoch;
       this.#loadController?.abort();
       this.#loading = false;
@@ -2164,7 +2164,7 @@
         items: this.#filteredItems,
         source: this.source
       });
-      if (closeEpoch === this.#closeEpoch)
+      if (show && closeEpoch === this.#closeEpoch)
         this.show();
     }
     #renderList() {
@@ -2436,7 +2436,13 @@
       this.#removeOption(option, { finalize: () => this.#restorePosition(snapshot) });
       return true;
     }
-    #selectItem(item, { materialize = true, keepQuery = false, finalize = undefined, leaving = false } = {}) {
+    #selectItem(item, {
+      materialize = true,
+      keepQuery = false,
+      finalize = undefined,
+      leaving = false,
+      closeEpoch = undefined
+    } = {}) {
       if (item.disabled)
         return false;
       let option = null;
@@ -2462,7 +2468,7 @@
         this.hide();
         return false;
       }
-      return this.#commitItemSelection(option, item, { keepQuery, finalize, leaving });
+      return this.#commitItemSelection(option, item, { keepQuery, finalize, leaving, closeEpoch });
     }
     #alive() {
       return instances.get(this.source) === this && !this.#abortController.signal.aborted;
@@ -2479,9 +2485,11 @@
       const commit = this.#commitEpoch;
       return () => this.#alive() && !this.#resetPending && this.#commitEpoch === commit;
     }
-    #commitItemSelection(option, item, { keepQuery = false, finalize = undefined, leaving = false } = {}) {
+    #commitItemSelection(option, item, { keepQuery = false, finalize = undefined, leaving = false, closeEpoch = undefined } = {}) {
       if (this.isSelect && option)
         item = { ...item, option, selected: true };
+      if (item.disabled)
+        return { committed: false, blockedBy: "ineligible", commitEpoch: this.#commitEpoch };
       if (this.isSelect && option && (option.closest("select") !== this.#selectSource() || isOptionDisabled(option))) {
         return { committed: false, blockedBy: "ineligible", commitEpoch: this.#commitEpoch };
       }
@@ -2527,10 +2535,13 @@
               this.hide();
             else if (snapshot) {
               this.#restorePosition(snapshot);
-            } else if (localSelectFilter)
-              this.#projectLocalSelectFilter();
-            else
-              this.search("", { show: true, reason: "select" });
+            } else {
+              const showAfterCommit = closeEpoch === undefined || closeEpoch === this.#closeEpoch;
+              if (localSelectFilter)
+                this.#projectLocalSelectFilter({ show: showAfterCommit });
+              else
+                this.search("", { show: showAfterCommit, reason: "select" });
+            }
             finalize?.();
           }, { deferFilter: localSelectFilter });
         } else {
@@ -2562,6 +2573,7 @@
       if (!term)
         return null;
       const isCurrent = this.#creationIntent(input);
+      const closeEpoch = this.#closeEpoch;
       const finalize = fallback && !token ? () => {
         input.value = "";
         input.focus();
@@ -2591,7 +2603,7 @@
           }
           if (!token && !this.#canCreate(term, input))
             return null;
-          const selection = this.#selectItem(existing, { keepQuery: token, finalize, leaving });
+          const selection = this.#selectItem(existing, { keepQuery: token, finalize, leaving, closeEpoch });
           if (selection === false || !selection.committed)
             return null;
           return {
@@ -2609,7 +2621,8 @@
           finalize,
           createdFinalize,
           leaving,
-          intent: isCurrent
+          intent: isCurrent,
+          closeEpoch
         });
       };
       const result = this.#serializeCreation(operation);
@@ -2685,7 +2698,8 @@
       finalize = undefined,
       createdFinalize = undefined,
       leaving = false,
-      intent
+      intent,
+      closeEpoch = undefined
     }) {
       let unlockInput = null;
       const lockInput = () => {
@@ -2704,7 +2718,8 @@
           token,
           finalize,
           createdFinalize,
-          leaving
+          leaving,
+          closeEpoch
         });
       };
       const fail = (error) => {
@@ -2758,7 +2773,13 @@
         emit(this.source, "combobox:createerror", { combobox: this, label, error });
       return null;
     }
-    #finishCreatedResult(label, result, isCurrent, { token = false, finalize = undefined, createdFinalize = undefined, leaving = false }) {
+    #finishCreatedResult(label, result, isCurrent, {
+      token = false,
+      finalize = undefined,
+      createdFinalize = undefined,
+      leaving = false,
+      closeEpoch = undefined
+    }) {
       if (!result)
         return null;
       let created;
@@ -2778,7 +2799,11 @@
           return null;
         let commitEpoch = this.#commitEpoch;
         if (!option.selected) {
-          const selection = this.#commitItemSelection(option, appeared, { keepQuery: token, finalize });
+          const selection = this.#commitItemSelection(option, appeared, {
+            keepQuery: token,
+            finalize,
+            closeEpoch
+          });
           if (!selection.committed)
             return null;
           commitEpoch = selection.commitEpoch;
@@ -2796,6 +2821,7 @@
       const selection = this.#commitItemSelection(null, created, {
         keepQuery: token,
         leaving,
+        closeEpoch,
         finalize: () => {
           finalize?.();
           createdFinalize?.();
@@ -3083,8 +3109,12 @@
       const selected = clearable();
       if (!selected.length)
         return false;
+      const beforeSelection = Array.from(this.#selectSource().selectedOptions);
       for (const option of selected)
         option.selected = false;
+      const afterSelection = Array.from(this.#selectSource().selectedOptions);
+      if (beforeSelection.length === afterSelection.length && beforeSelection.every((option, index) => option === afterSelection[index]))
+        return false;
       this.#selectionOrder = this.#selectionOrder.filter((option) => option.selected);
       this.#commit();
       if (!this.#alive())
