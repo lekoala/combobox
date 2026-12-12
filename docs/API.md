@@ -666,7 +666,10 @@ when its row is active; a typed label that merely matches it otherwise runs
 The create callback owns asynchronous preparation. A falsy result is a
 voluntary refusal and mutates nothing; `true` means the default
 `{ value: label, label }` item; a rejection is an application error surfaced as
-`combobox:createerror` (detail `{ label, error }`).
+`combobox:createerror` (detail `{ label, error }`). A result carrying
+`disabled: true` is ineligible because it cannot become a submittable value:
+creation is refused before materialization, with zero catalogue or value
+mutation.
 
 ```js
 create: async (label, { signal }) => {
@@ -679,6 +682,8 @@ The context is `{ combobox, source, input, signal }`; `input` is the enhanced
 filter or fallback Add input that initiated creation. A user cancelling a
 confirmation dialog resolves `null`/`false`; do not reject for cancellation.
 A callback that settles after `dispose()` mutates nothing and emits no error.
+Closing the picker while preparation is pending does not cancel the value
+creation, but its late commit refreshes state without reopening the picker.
 
 Removal and clearing are synchronous mutations; applications own confirmation and retry flows around
 `combobox:beforeremove`/`combobox:beforeclear`.
@@ -849,7 +854,9 @@ toggle. Reaching `maxItems` never blocks a deselection; it only blocks additions
 select back to its first option — so author a `value=""` placeholder option as
 the first child, otherwise `clear()` silently re-selects the first real option
 instead of producing an empty value (`selectedIndex` is never `-1`; the
-collapse is the browser's native rule, not an engine behavior).
+collapse is the browser's native rule, not an engine behavior). If that native
+collapse leaves the exact same option selected, `clear()` is a no-op: it returns
+`false` and emits neither native value events nor `combobox:clear`.
 
 Native `<option title="…">` tooltips propagate onto rendered rows and chips; richer
 tooltips are the job of `render`. `title` round-trips: it is read into the

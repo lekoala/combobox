@@ -266,6 +266,8 @@ Prior-art load coverage addresses preload/loading/no-results and query churn; ou
 - [x] async create can return different server ID/label (covered by the async-create parity tests).
 - [x] async create abort/error behavior (covered by the `createerror` tests).
 - [x] beforecreate cancellation (covered by `creation.spec.js`).
+- [x] a `disabled` item returned by `create()` is refused before materialization.
+- [x] closing the picker while async creation is pending does not cancel the value commit, but the late commit does not reopen it.
 - [x] maxItems blocks new selection/create but still allows removal (covered by `limits.spec.js`).
 - [x] created item updates native select and native events (covered by the async-create event sequence).
 - [x] selected created item survives `sync()` (`forms.spec.js` "created options survive sync() and form.reset()").
@@ -343,6 +345,9 @@ These mirror the concrete DOM-change regression scenarios captured in REFERENCES
 - [x] form `checkValidity()` tracks source, not generated input fiction.
 - [x] invalid directs focus to interaction input.
 - [x] form reset restores initial selections, input/query/filter state and chips.
+- [x] cancelling a real native reset button invalidates nothing and does not block later search or `clear()`.
+- [x] a cancelled overlapping reset does not release the authority gate of an effective reset.
+- [x] `clear()` is a native no-op without value events when single-select snapback leaves the exact same option selected.
 - [x] source input `pattern` remains authoritative for free-form mode (`forms.spec.js` `#pat` case).
 - [x] FormData contains source `name` once/multiple as expected (source-order assertion in `order.spec.js`).
 - [x] generated search inputs never appear in FormData (`forms.spec.js`: literal `FormData` enumeration matches the form's named controls, and every `.cb-input` is nameless).

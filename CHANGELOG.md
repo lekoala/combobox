@@ -28,6 +28,10 @@ The changelog highlights user-facing changes rather than listing every build, de
 
 ### Fixed
 
+- A `create()` result carrying `disabled: true` is refused before materialization instead of selecting an option absent from form submission.
+- A successful asynchronous creation no longer reopens a picker closed with Escape or `hide()` while preparation was pending.
+- `clear()` now returns `false` without native value events when the browser's single-select snapback leaves the exact same option selected.
+- Cancelling a real native reset button no longer leaves search and `clear()` blocked or misattributes the reset as a value-authority change.
 - A pending async creation and a pending remote load no longer clear each other's loading state. `loading` tracks the remote request, `creating` tracks the creation, and the merged `busy` view keeps the loading row (and non-navigable list) until both settle.
 - A selection started from a native `input`/`change` notification is no longer attributed to the operation that triggered the event: each commit reports the epoch its own mutation produced, so creation cleanup cannot claim a newer commit.
 - A matching option added through the public API while creation is pending is selected without emitting a false `combobox:create` notification, and `addOption()` no longer erases the typed query that the pending creation is using in a single select.

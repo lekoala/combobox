@@ -1209,6 +1209,33 @@ test.describe("Superseded remote responses", () => {
     expect(state).toEqual({ closed: true, reopened: false, explicit: true, focus: "outside" });
   });
 
+  test("a response landing after Escape does not reopen the picker", async ({ page }) => {
+    await page.evaluate(() => {
+      const source = document.createElement("select");
+      source.id = "late-escape";
+      source.multiple = true;
+      document.body.append(source);
+      window.finishEscapeLoad = null;
+      new Combobox(source, {
+        debounce: 0,
+        load: () => new Promise((resolve) => (window.finishEscapeLoad = resolve)),
+      });
+    });
+    const input = page.locator("#late-escape + .cb-control .cb-input");
+    await input.pressSequentially("la");
+    await expect(page.locator(".cb-loading")).toBeVisible();
+    await input.press("Escape");
+    await page.waitForTimeout(20);
+    const state = await page.evaluate(async () => {
+      const combo = Combobox.getInstance(document.getElementById("late-escape"));
+      const closed = !combo.isOpen();
+      window.finishEscapeLoad([{ value: "late", label: "late" }]);
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      return { closed, reopened: combo.isOpen(), expanded: combo.input.getAttribute("aria-expanded") };
+    });
+    expect(state).toEqual({ closed: true, reopened: false, expanded: "false" });
+  });
+
   test("a close during debounce cancels the pending opening intent", async ({ page }) => {
     const state = await page.evaluate(async () => {
       const source = document.createElement("select");
