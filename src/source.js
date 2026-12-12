@@ -354,28 +354,31 @@ export function replaceCatalogue(combobox, normalized, { preserveSelected = comb
  * Materialize one catalogue option on its native select. Each catalogue entry
  * is its own identity: an existing value never short-circuits a fresh option,
  * so two distinct `{ value: "2" }` entries stay distinct choices. An explicit
- * `item.option` is adopted as-is instead. `selected` is live state only —
- * `defaultSelected` belongs to authored markup (or an explicit catalogue
- * replacement), otherwise a dynamic selection would silently rewrite
- * `form.reset()`'s baseline.
+ * `item.option` is adopted as-is instead. A node already inside this select
+ * keeps its native state exactly; a detached or foreign node is catalogue data
+ * only, so its live selectedness is not imported. The browser may still apply
+ * its own implicit selection when insertion creates the first option of an
+ * empty single select.
  * @param {import("./combobox.js").Combobox} combobox
  * @param {import("./helpers.js").ComboboxItem} item
- * @param {{ selected?: boolean }} [options]
  * @returns {HTMLOptionElement}
  */
-export function appendCatalogOption(combobox, item, { selected = false } = {}) {
+export function appendCatalogOption(combobox, item) {
   const source = selectSourceOf(combobox);
   const adopted = item.option instanceof HTMLOptionElement;
   const option = adopted
     ? /** @type {HTMLOptionElement} */ (item.option)
-    : new Option(item.label, item.value, false, selected);
+    : new Option(item.label, item.value, false, false);
   if (!adopted) applyItemToOption(option, item);
   // An adopted node already inside this select keeps its place (group
-  // included); a detached or foreign node is inserted like a fresh one so the
-  // selection and the form value actually land.
+  // included) and its native state. A detached or foreign node is inserted
+  // like a fresh catalogue entry: its previous live selection does not leak
+  // into this source. Insertion itself remains a browser operation, so the
+  // platform may still implicitly select the first option of an empty single
+  // select.
   if (option.closest("select") !== source) {
+    option.selected = false;
     appendGrouped(source, option, item.group || "");
   }
-  if (selected && !option.selected) option.selected = true;
   return option;
 }

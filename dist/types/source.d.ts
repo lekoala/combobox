@@ -104,16 +104,14 @@ export declare function replaceCatalogue(combobox: import("./combobox.js").Combo
  * Materialize one catalogue option on its native select. Each catalogue entry
  * is its own identity: an existing value never short-circuits a fresh option,
  * so two distinct `{ value: "2" }` entries stay distinct choices. An explicit
- * `item.option` is adopted as-is instead. `selected` is live state only —
- * `defaultSelected` belongs to authored markup (or an explicit catalogue
- * replacement), otherwise a dynamic selection would silently rewrite
- * `form.reset()`'s baseline.
+ * `item.option` is adopted as-is instead. A node already inside this select
+ * keeps its native state exactly; a detached or foreign node is catalogue data
+ * only, so its live selectedness is not imported. The browser may still apply
+ * its own implicit selection when insertion creates the first option of an
+ * empty single select.
  * @param {import("./combobox.js").Combobox} combobox
  * @param {import("./helpers.js").ComboboxItem} item
- * @param {{ selected?: boolean }} [options]
  * @returns {HTMLOptionElement}
  */
-export declare function appendCatalogOption(combobox: import("./combobox.js").Combobox, item: import("./helpers.js").ComboboxItem, { selected }?: {
-    selected?: boolean;
-}): HTMLOptionElement;
+export declare function appendCatalogOption(combobox: import("./combobox.js").Combobox, item: import("./helpers.js").ComboboxItem): HTMLOptionElement;
 //# sourceMappingURL=source.d.ts.map

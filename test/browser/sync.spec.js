@@ -240,6 +240,46 @@ test.describe("explicit source synchronization contract", () => {
     expect(state.present).toBe(true);
   });
 
+  test("addOption() projects the browser's implicit first selection", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
+
+    const state = await page.evaluate(() => {
+      const select = document.createElement("select");
+      document.body.append(select);
+      const combo = Combobox.getOrCreateInstance(select);
+      combo.addOption({ value: "a", label: "Alpha" });
+      return {
+        value: select.value,
+        values: combo.getSelectedValues(),
+        input: combo.input.value,
+      };
+    });
+    expect(state).toEqual({ value: "a", values: ["a"], input: "Alpha" });
+  });
+
+  test("addOption() has no live-selection authority", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
+
+    const state = await page.evaluate(() => {
+      const select = document.createElement("select");
+      select.multiple = true;
+      select.append(new Option("Alpha", "a", false, true));
+      document.body.append(select);
+      const beforeselects = [];
+      select.addEventListener("combobox:beforeselect", () => beforeselects.push("beforeselect"));
+      const combo = Combobox.getOrCreateInstance(select, { maxItems: 1 });
+      // The pre-0.10 second argument is inert: catalogue enrichment never
+      // bypasses the authorized select() mutation pipeline.
+      combo.addOption({ value: "b", label: "Beta" }, { selected: true });
+      return {
+        values: combo.getSelectedValues(),
+        catalogue: Array.from(select.options, (option) => option.value),
+        beforeselects,
+      };
+    });
+    expect(state).toEqual({ values: ["a"], catalogue: ["a", "b"], beforeselects: [] });
+  });
+
   test("explicit sync while search is focused preserves focus and query", async ({ page }) => {
     test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
 

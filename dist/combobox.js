@@ -970,17 +970,16 @@
     }
     return null;
   }
-  function appendCatalogOption(combobox, item, { selected = false } = {}) {
+  function appendCatalogOption(combobox, item) {
     const source = selectSourceOf(combobox);
     const adopted = item.option instanceof HTMLOptionElement;
-    const option = adopted ? item.option : new Option(item.label, item.value, false, selected);
+    const option = adopted ? item.option : new Option(item.label, item.value, false, false);
     if (!adopted)
       applyItemToOption(option, item);
     if (option.closest("select") !== source) {
+      option.selected = false;
       appendGrouped(source, option, item.group || "");
     }
-    if (selected && !option.selected)
-      option.selected = true;
     return option;
   }
 
@@ -1110,18 +1109,14 @@
     #boundLabelClicks = new WeakSet;
     #splitTokens = prepareTokenSplitter([]);
     #original;
-    #loadController = null;
     #chipOptions = new WeakMap;
     #picker = null;
     #abortController = new AbortController;
     #activeIndex = -1;
     #filteredItems = Object.freeze([]);
-    #results = null;
+    #resultSession = null;
     #selectionOrder = [];
-    #nextCursor = null;
-    #loading = false;
     #creating = false;
-    #loadError = null;
     #query = "";
     #composing = false;
     static getDefaultMessages() {
@@ -1459,16 +1454,19 @@
       return readSourceItems(this);
     }
     #items() {
-      if (!this.#results)
+      const session = this.#resultSession;
+      if (!session)
         return this.#sourceItems();
+      if (!session.items)
+        return [];
       if (!this.isSelect)
-        return this.#results;
+        return session.items;
       const byValue = new Map;
       for (const option of this.#selectSource().options) {
         if (!byValue.has(option.value))
           byValue.set(option.value, option);
       }
-      return this.#results.map((item) => {
+      return session.items.map((item) => {
         const option = item.option || byValue.get(item.value) || null;
         return { ...item, selected: option?.selected ?? false, option };
       });
@@ -1480,7 +1478,7 @@
       return visibleItemsFor(this);
     }
     get busy() {
-      return this.#loading || this.#creating;
+      return this.loading || this.#creating;
     }
     get activeIndex() {
       return this.#activeIndex;
@@ -1489,22 +1487,22 @@
       return this.#filteredItems;
     }
     get results() {
-      return this.#results;
+      return this.#resultSession?.items ?? null;
     }
     get selectionOrder() {
       return [...this.#selectionOrder];
     }
     get nextCursor() {
-      return this.#nextCursor;
+      return this.#resultSession?.cursor ?? null;
     }
     get loading() {
-      return this.#loading;
+      return this.#resultSession?.loading ?? false;
     }
     get creating() {
       return this.#creating;
     }
     get loadError() {
-      return this.#loadError;
+      return this.#resultSession?.error ?? null;
     }
     get query() {
       return this.#query;
@@ -1531,17 +1529,37 @@
       return this.#picker?.status ?? null;
     }
     setResults(items) {
-      this.#results = Object.freeze(Array.from(items || [], (item) => toItem(item, this.#fields())).filter((item) => item !== null));
+      this.#searchEpoch++;
+      this.#resultSession?.controller?.abort();
+      this.#resultSession = {
+        query: this.#query,
+        controller: null,
+        items: Object.freeze(Array.from(items || [], (item) => toItem(item, this.#fields())).filter((item) => item !== null)),
+        cursor: null,
+        loading: false,
+        error: null
+      };
       return this;
     }
     clearResults() {
       this.#searchEpoch++;
-      this.#loadController?.abort();
-      this.#loading = false;
-      this.#nextCursor = null;
-      this.#results = null;
-      this.#loadError = null;
+      this.#resultSession?.controller?.abort();
+      this.#resultSession = null;
       return this;
+    }
+    #deactivateRemoteMetadata() {
+      const session = this.#resultSession;
+      if (!session)
+        return;
+      session.controller?.abort();
+      this.#resultSession = session.items ? {
+        query: this.#query,
+        controller: null,
+        items: session.items,
+        cursor: null,
+        loading: false,
+        error: null
+      } : null;
     }
     #findOption(value) {
       return findOptionByValue(this, value);
@@ -1972,8 +1990,7 @@
       this.#query = String(query ?? "");
       const closeEpoch = this.#closeEpoch;
       const canShow = () => show && closeEpoch === this.#closeEpoch && !this.#pendingResets;
-      this.#loadController?.abort();
-      this.#loading = false;
+      this.#deactivateRemoteMetadata();
       const before = emit(this.#inputEl(), "beforefilter", {
         query: this.#query,
         combobox: this,
@@ -1991,14 +2008,7 @@
           this.clearResults();
       }
       this.#applyFilter(this.#query);
-      emit(this.#inputEl(), "filter", {
-        query: this.#query,
-        combobox: this,
-        items: this.#filteredItems,
-        source: this.source
-      });
-      if (canShow())
-        this.show();
+      this.#notifyFilter({ show: canShow() });
     }
     setQuery(value, { show = true, reason = "api" } = {}) {
       const query = String(value ?? "");
@@ -2019,15 +2029,7 @@
         return this;
       this.#query = String(query ?? "");
       this.#applyFilter(this.#query);
-      emit(this.#inputEl(), "filter", {
-        query: this.#query,
-        combobox: this,
-        items: this.#filteredItems,
-        source: this.source,
-        manual: true
-      });
-      if (show)
-        this.show();
+      this.#notifyFilter({ show, manual: true });
       return this;
     }
     #shouldLoad(query) {
@@ -2036,13 +2038,26 @@
     async#load(query, { cursor = null, append = false, debounce = false, show = () => false } = {}) {
       if (!this.#alive())
         return false;
-      if (!append)
-        this.#nextCursor = null;
-      this.#loadController?.abort();
-      this.#loadController = new AbortController;
-      const signal = this.#loadController.signal;
-      this.#loading = false;
-      this.#loadError = null;
+      let session = this.#resultSession;
+      if (!append || !session || session.query !== query) {
+        session?.controller?.abort();
+        session = {
+          query,
+          controller: null,
+          items: null,
+          cursor: null,
+          loading: false,
+          error: null
+        };
+        this.#resultSession = session;
+      }
+      session.controller?.abort();
+      const controller = new AbortController;
+      session.controller = controller;
+      const signal = controller.signal;
+      session.loading = false;
+      session.error = null;
+      const current = () => this.#resultSession === session && session.controller === controller;
       if (debounce && Number(this.options.debounce) > 0) {
         try {
           await wait(Number(this.options.debounce), signal);
@@ -2056,9 +2071,12 @@
         combobox: this,
         signal
       }, { cancelable: true });
-      if (before.defaultPrevented || signal.aborted || !this.#alive() || this.#pendingResets)
+      if (before.defaultPrevented || signal.aborted || !current() || !this.#alive() || this.#pendingResets) {
+        if (before.defaultPrevented && !session.items && current())
+          this.#resultSession = null;
         return false;
-      this.#loading = true;
+      }
+      session.loading = true;
       this.#renderList();
       if (show())
         this.show();
@@ -2070,14 +2088,14 @@
           source: this.source,
           input: this.#inputEl()
         });
-        if (signal.aborted || !this.#alive() || this.#pendingResets)
+        if (signal.aborted || !current() || !this.#alive() || this.#pendingResets)
           return false;
         const items = Array.isArray(result) ? result : result?.items;
         if (items) {
-          const merged = append && this.#results ? [...this.#results, ...items] : items;
-          this.setResults(merged);
+          const merged = append && session.items ? [...session.items, ...items] : items;
+          session.items = Object.freeze(Array.from(merged, (item) => toItem(item, this.#fields())).filter((item) => item !== null));
         }
-        this.#nextCursor = Array.isArray(result) ? null : result?.cursor ?? null;
+        session.cursor = Array.isArray(result) ? null : result?.cursor ?? null;
         emit(this.source, "combobox:load", {
           query,
           combobox: this,
@@ -2086,9 +2104,9 @@
         return true;
       } catch (error) {
         const caught = error;
-        if (signal.aborted || !this.#alive() || this.#pendingResets || caught?.name === "AbortError")
+        if (signal.aborted || !current() || !this.#alive() || this.#pendingResets || caught?.name === "AbortError")
           return false;
-        this.#loadError = caught;
+        session.error = caught;
         emit(this.source, "combobox:loaderror", {
           query,
           combobox: this,
@@ -2096,8 +2114,8 @@
         });
         return false;
       } finally {
-        if (!signal.aborted)
-          this.#loading = false;
+        if (this.#resultSession === session && session.controller === controller)
+          session.loading = false;
       }
     }
     #writeFilteredMarker(option, filtered) {
@@ -2121,6 +2139,19 @@
       }
       this.#renderList();
       this.#setActive(this.options.autoselectFirst ? this.visibleItems.findIndex((item) => !item.disabled) : -1);
+    }
+    #notifyFilter({ show = false, manual = false } = {}) {
+      if (show)
+        this.show();
+      if (!this.#alive())
+        return;
+      emit(this.#inputEl(), "filter", {
+        query: this.#query,
+        combobox: this,
+        items: this.#filteredItems,
+        source: this.source,
+        ...manual ? { manual: true } : {}
+      });
     }
     #canCreate(label, input) {
       const value = String(label ?? "").trim();
@@ -2147,8 +2178,7 @@
     }
     #projectLocalSelectFilter({ show = true } = {}) {
       ++this.#searchEpoch;
-      this.#loadController?.abort();
-      this.#loading = false;
+      this.#deactivateRemoteMetadata();
       const closeEpoch = this.#closeEpoch;
       const projected = this.#filteredItems;
       const before = emit(this.#inputEl(), "beforefilter", {
@@ -2165,14 +2195,7 @@
         this.#applyFilter(this.#query);
       if (before.defaultPrevented || this.#pendingResets)
         return;
-      emit(this.#inputEl(), "filter", {
-        query: this.#query,
-        combobox: this,
-        items: this.#filteredItems,
-        source: this.source
-      });
-      if (show && closeEpoch === this.#closeEpoch)
-        this.show();
+      this.#notifyFilter({ show: show && closeEpoch === this.#closeEpoch });
     }
     #renderList() {
       this.#listEl().replaceChildren();
@@ -2184,9 +2207,9 @@
         this.#statusEl().textContent = this.options.messages.loading ?? "";
         return;
       }
-      if (this.#loadError) {
+      if (this.loadError) {
         this.#setActive(-1);
-        const rendered = this.options.render.error?.(this.#query, { error: this.#loadError, combobox: this });
+        const rendered = this.options.render.error?.(this.#query, { error: this.loadError, combobox: this });
         this.#listEl().append(createStatusRow({ modifier: "cb-error", content: rendered ?? this.options.messages.loadError }));
         this.#statusEl().textContent = this.options.messages.loadError ?? "";
         return;
@@ -3021,22 +3044,24 @@
       finalize?.();
       return this.#dispatchNativeValueEvents();
     }
-    addOption(rawItem, { selected = false } = {}) {
-      const option = this.#addOptionNode(rawItem, { selected });
-      if (selected)
+    addOption(rawItem) {
+      if (!this.isSelect)
+        throw new TypeError("addOption() is only available for select-backed comboboxes");
+      const selectionBefore = Array.from(this.#selectSource().selectedOptions);
+      const option = this.#addOptionNode(rawItem);
+      const selectionAfter = Array.from(this.#selectSource().selectedOptions);
+      const selectionChanged = selectionBefore.length !== selectionAfter.length || selectionBefore.some((selected, index) => selected !== selectionAfter[index]);
+      if (selectionChanged)
         this.refresh();
       else if (this.mode === "enhanced")
         this.#applyFilter(this.#query);
       return option;
     }
-    #addOptionNode(rawItem, { selected = false } = {}) {
+    #addOptionNode(rawItem) {
       if (!this.isSelect)
         throw new TypeError("addOption() is only available for select-backed comboboxes");
       const item = this.#validateOptionItem(rawItem);
-      const option = appendCatalogOption(this, item, { selected });
-      if (selected)
-        this.#rememberSelection(option);
-      return option;
+      return appendCatalogOption(this, item);
     }
     #validateOptionItem(rawItem) {
       const item = toItem(rawItem, this.#fields());
@@ -3170,14 +3195,15 @@
       return true;
     }
     async loadMore() {
-      if (!this.#alive() || !this.#nextCursor || typeof this.options.load !== "function")
+      const session = this.#resultSession;
+      if (!this.#alive() || !session?.cursor || typeof this.options.load !== "function")
         return false;
-      const cursor = this.#nextCursor;
+      const cursor = session.cursor;
       const searchEpoch = this.#searchEpoch;
-      const pending = this.#load(this.#query, { cursor, append: true, debounce: false });
-      const controller = this.#loadController;
+      const pending = this.#load(session.query, { cursor, append: true, debounce: false });
+      const controller = session.controller;
       const loaded = await pending;
-      if (!this.#alive() || this.#pendingResets || searchEpoch !== this.#searchEpoch || controller !== this.#loadController || controller?.signal.aborted)
+      if (!this.#alive() || this.#pendingResets || searchEpoch !== this.#searchEpoch || this.#resultSession !== session || session.controller !== controller)
         return false;
       this.#applyFilter(this.#query);
       return loaded;
@@ -3266,7 +3292,7 @@
         return;
       if (instances.get(this.source) === this)
         instances.delete(this.source);
-      this.#loadController?.abort();
+      this.#resultSession?.controller?.abort();
       this.#abortController.abort();
       if (this.mode === "fallback") {
         this.fallbackControl?.remove();

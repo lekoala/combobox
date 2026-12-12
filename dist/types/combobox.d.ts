@@ -496,14 +496,12 @@ export declare class Combobox {
         show?: boolean;
     }): this | undefined;
     /**
-     * Add a catalogue option to the select.
+     * Add a catalogue option to the select. This operation owns the catalogue
+     * only; use `select()` for an authorized live-selection mutation.
      * @param {*} rawItem
-     * @param {{ selected?: boolean }} [options]
      * @returns {HTMLOptionElement}
      */
-    addOption(rawItem: any, { selected }?: {
-        selected?: boolean;
-    }): HTMLOptionElement;
+    addOption(rawItem: any): HTMLOptionElement;
     /**
      * Select an item. Bare values resolve to existing catalogue entries (never
      * materialising new options); objects/options may materialise.

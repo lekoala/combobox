@@ -6,6 +6,27 @@ The changelog highlights user-facing changes rather than listing every build, de
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking:** `addOption()` no longer accepts `{ selected: true }` and no longer mutates live selection. Use `select(item)`, or `select(addOption(item))` when the exact new option identity matters; `setOptions()` remains the catalogue hydration API for authored/preselected server state.
+
+### Changed
+
+- `setResults()` now starts a new transient result session: application-owned results abort the previous remote request and cannot inherit its pagination cursor or load error.
+- `filter` is now a completed-operation notification: result projection and any requested opening are final before it fires, so a listener that hides the picker is not reopened by that filtering operation.
+
+### Fixed
+
+- A remote error from an older search no longer masks application-owned results supplied after a cancelled `beforefilter`.
+- `loadMore()` can no longer replay a cursor produced by a previous search against application-owned results or a newer query.
+- Adding the first option to an initially empty single `<select>` now projects the browser's implicit native selection into the combobox input.
+- `addOption()` no longer imports the live selectedness of a detached or foreign `item.option`; source-owned nodes keep their native state, and the browser's implicit first selection in an empty single select is preserved.
+- Disposing an instance from `combobox:beforeopen` no longer emits a `filter` completion notification for that disposed instance; vetoing the opening on a live instance still emits it.
+
+### Internal
+
+- Consolidated transient rows, remote request state, pagination cursor and load error into one result-session lifetime.
+
 ## [0.9.0] - 2026-12-12
 
 ### Changed

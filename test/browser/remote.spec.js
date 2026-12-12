@@ -159,6 +159,29 @@ test.describe("Remote loading", () => {
     });
   });
 
+  test("a vetoed first load falls back to the native catalogue", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), MODERN);
+    const state = await page.evaluate(async () => {
+      const source = document.getElementById("remote");
+      let calls = 0;
+      source.addEventListener("combobox:beforeload", (event) => event.preventDefault(), { once: true });
+      const combo = Combobox.getOrCreateInstance(source, {
+        debounce: 0,
+        load: async () => {
+          calls++;
+          return [{ value: "remote", label: "Remote" }];
+        },
+      });
+      await combo.search("local");
+      return {
+        calls,
+        results: combo.results,
+        rows: combo.filteredItems.map((item) => item.value),
+      };
+    });
+    expect(state).toEqual({ calls: 0, results: null, rows: ["local1", "local2"] });
+  });
+
   test("debounce coalesces rapid input into a single load", async ({ page }) => {
     test.skip(!(await modernSupported(page)), MODERN);
     const state = await page.evaluate(async () => {
@@ -1258,6 +1281,99 @@ test.describe("Superseded remote responses", () => {
       return { hideResult, afterClosedHide, afterExternalHide: combo.isOpen() };
     });
     expect(state).toEqual({ hideResult: false, afterClosedHide: false, afterExternalHide: false });
+  });
+
+  test("application results replace the remote error that belonged to the previous search", async ({
+    page,
+  }) => {
+    const state = await page.evaluate(async () => {
+      const source = document.createElement("select");
+      source.multiple = true;
+      document.body.append(source);
+      const combo = new Combobox(source, {
+        debounce: 0,
+        minChars: 1,
+        load: async (query) => {
+          if (query === "bad") throw new Error("boom");
+          return [{ value: query, label: query }];
+        },
+      });
+      await combo.search("bad");
+      const errored = {
+        error: combo.loadError?.message ?? null,
+        errorRow: combo.listbox.querySelector(".cb-error")?.textContent.trim() ?? null,
+      };
+
+      combo.input.addEventListener("beforefilter", (event) => {
+        if (event.query !== "app") return;
+        event.preventDefault();
+        combo.setResults([{ value: "owned", label: "Application owned" }]).applyFilter("app");
+      });
+      await combo.search("app");
+
+      return {
+        errored,
+        query: combo.query,
+        loadError: combo.loadError,
+        filtered: combo.filteredItems.map((item) => item.value),
+        visible: combo.visibleItems.map((item) => item.value),
+        errorRow: combo.listbox.querySelector(".cb-error")?.textContent.trim() ?? null,
+        rows: Array.from(combo.listbox.querySelectorAll(".cb-option"), (row) => row.textContent.trim()),
+      };
+    });
+    expect(state).toEqual({
+      errored: { error: "boom", errorRow: "Failed to load results" },
+      query: "app",
+      loadError: null,
+      filtered: ["owned"],
+      visible: ["owned"],
+      errorRow: null,
+      rows: ["Application owned"],
+    });
+  });
+
+  test("application-owned results retire the previous pagination cursor", async ({ page }) => {
+    const state = await page.evaluate(async () => {
+      const source = document.createElement("select");
+      source.multiple = true;
+      document.body.append(source);
+      const calls = [];
+      const combo = new Combobox(source, {
+        debounce: 0,
+        load: async (query, { cursor }) => {
+          calls.push([query, cursor ?? null]);
+          return {
+            items: [{ value: query, label: query }],
+            cursor: query === "b" ? "b2" : null,
+          };
+        },
+      });
+      await combo.search("b");
+      const beforeHandoff = combo.nextCursor;
+
+      combo.input.addEventListener("beforefilter", (event) => {
+        if (event.query !== "c") return;
+        event.preventDefault();
+        combo.setResults([{ value: "c-owned", label: "Application owned" }]).applyFilter("c");
+      });
+      await combo.search("c");
+      const more = await combo.loadMore();
+
+      return {
+        beforeHandoff,
+        afterHandoff: combo.nextCursor,
+        more,
+        calls,
+        results: combo.results.map((item) => item.value),
+      };
+    });
+    expect(state).toEqual({
+      beforeHandoff: "b2",
+      afterHandoff: null,
+      more: false,
+      calls: [["b", null]],
+      results: ["c-owned"],
+    });
   });
 });
 

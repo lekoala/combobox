@@ -82,6 +82,11 @@ boundary appears, and keep the covering file next to it.
 | `dispose()` during create/load | No mutation, no late `createerror`/`loaderror`/`select` | `lifecycle`, `creation`, `confirmation`, `remote` |
 | Rebuild (`configure`/`upgrade`) while an operation is pending | Transient intent dropped; native selection and explicit order preserved | `lifecycle`, `combobox-element`, `declarative` |
 | Public value/catalogue mutation during an await | Result never overwrites newer native state; a matching option added through `addOption()` is selected instead of a twin | `sync`, `catalogue`, `confirmation`, `creation` |
+| Application-owned results after a remote error/cursor | A handoff replaces the result session; stale error rows and cursors cannot be replayed | `remote` |
+| Browser-implicit selection during catalogue mutation | The first option added to an empty single select is projected as native selection without fabricating value events | `sync`, `catalogue` |
+| Adoption of a preselected external option | Catalogue-only `addOption()` does not import live selectedness or bypass `maxItems`/`beforeselect`; source-owned nodes keep their state | `catalogue` |
+| `filter` listener closes the picker | Filtering projection/opening is already complete; no late opening side effect reopens it | `beforefilter` |
+| Disposal from `beforeopen` during filtering | A disposed instance emits no `filter`; a vetoed opening on a live instance still does | `beforefilter` |
 | Reset vs external native `selected` change | Native state re-read at the authority boundary, not inferred from the IDL property | `forms`, `sync` |
 | Duplicate values / labels | Every selection, chip, `remove` and `move` keys on the exact option identity | `identity`, `order`, `chips-remove`, `selection` |
 | `data-filtered` vs authored option markers | Only `data-filtered` is written and exactly restored; active row stays in ARIA | `picker-keyboard`, `lifecycle`, `filter-modes` |
@@ -179,6 +184,7 @@ We explicitly do **not** test or implement virtual caret positions between chips
 - [x] externally-created remote result materializes one native option when selected (`remote.spec.js`).
 - [x] unselected remote results do not accumulate as options (`remote.spec.js`).
 - [x] input-backed combobox leaves arbitrary text as source value (`xss.spec.js` hostile-input case).
+- [x] `addOption()` adopts an external preselected option without importing its live selection or emitting selection events, while a source-owned node keeps its state (`catalogue.spec.js`).
 
 Prior-art regressions cover preserving original option elements and disabled options; the transient-remote-results model means only the selected result is ever materialized.
 
@@ -229,6 +235,8 @@ The event suite verifies `input` before `change`, single firing, disabled values
 - [x] preventDefault stops built-in load/filter (`beforefilter.spec.js`).
 - [x] handler can asynchronously call `setResults().applyFilter()` (`beforefilter.spec.js` canceled-handler pattern).
 - [x] manual apply does not recursively fire beforefilter (`beforefilter.spec.js`).
+- [x] `filter` fires after projection/requested opening, so a listener may close the picker without being reopened (`beforefilter.spec.js`).
+- [x] disposal from `beforeopen` suppresses `filter` on the dead instance, while a vetoed opening still permits it (`beforefilter.spec.js`).
 - [x] focus remains in search input during result replacement (`beforefilter.spec.js`).
 
 This maps to the Open UI direction and also covers the focus-stability concern from result-cache implementations.
@@ -239,6 +247,7 @@ Coverage lives in `test/browser/remote.spec.js` (`test/fixtures/remote.html`).
 
 - [x] minChars prevents load.
 - [x] `shouldLoad` prevents load (partial-date guard case).
+- [x] a vetoed first `combobox:beforeload` falls back to the native catalogue while a vetoed page keeps its existing pagination rows.
 - [x] debounce coalesces quick input.
 - [x] new query aborts old request before it can win race.
 - [x] stale query cannot render after newer query (late-resolving loader that ignores the signal).
@@ -247,7 +256,8 @@ Coverage lives in `test/browser/remote.spec.js` (`test/fixtures/remote.html`).
 - [x] array result works.
 - [x] `{items,cursor}` result works.
 - [x] loadMore passes cursor and appends transient results (`maxOptions` never bypassed).
-- [x] load error leaves selection intact and emits loaderror; `.cb-error` row mirrors `loading` and clears on the next load or a below-threshold local query.
+- [x] application-owned `setResults()` retires the previous cursor instead of replaying it against the handoff query.
+- [x] load error leaves selection intact and emits loaderror; `.cb-error` row mirrors `loading` and clears on the next load, application-owned results or a below-threshold local query.
 - [x] aborted load does not emit loaderror/load.
 - [x] clearing query drops stale remote result store as designed.
 - [x] transient results stay out of the native catalogue; selecting a result materializes exactly that native option (single and multiple).

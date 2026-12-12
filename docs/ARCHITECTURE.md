@@ -110,7 +110,7 @@ field protects one narrow authority or interaction transition:
 | `#creationActive` | creation single-flight | entered by `#serializeCreation`, released before a synchronous result or when the asynchronous operation (preparation plus synchronous commit) settles | retained: per-creation serialization is still required |
 | `#tokenBatchActive` | one sequential token batch and recursion suppression | entered by `#processTokens`, released when the batch finishes | retained: a batch spans several per-token notifications, so it is not the same lifetime as `#creationActive` |
 | `#creating` | async `create()` callback in flight | set only for a Promise-returning `create()` and cleared on settle | rendering/busy projection plus the readonly input projection, not mutation authority |
-| `#loading`, `#loadController`, `#nextCursor` | remote request state, cancellation and pagination | owned by search/load; aborted or ignored when superseded | unchanged: asynchronous data is preparation, never a suspended value mutation |
+| `#resultSession` | transient result ownership: rows, remote request, pagination cursor and load error | replaced by a new remote query, application `setResults()`, `clearResults()` or `sync()`; pagination mutates the same session | consolidated: replacing the session makes the old response, cursor and error obsolete by construction |
 | `#editEpoch` | typed-input intent | incremented by user edits and reset invalidation | retained for stale creation/token detection; equality/inequality checks only |
 | `#commitEpoch` | native value authority | produced by each mutation commit and reset invalidation | retained; exact-epoch ownership checks only, never arithmetic across epochs |
 | `#searchEpoch`, `#closeEpoch` | picker query/open intent | written by search/show/hide and close interactions | retained because picker visibility and value commits are different authorities |
@@ -269,7 +269,7 @@ Supported mutations:
 |---|---|
 | Change `input[list]` to a select (or the reverse) | Not supported without a new instance |
 | Change `multiple` after initialization | Not supported; re-initialize |
-| Add one catalogue `<option>` through the API | `addOption()`; synchronous and immediately projected |
+| Add one catalogue `<option>` through the API | `addOption()`; synchronous, catalogue-only and immediately projected |
 | Add, remove or move `<option>` elements directly in the DOM | Explicit `sync()` |
 | Assign `option.selected` from JavaScript | Explicit `sync()` (or dispatch the native `change` that represents that business commit) |
 | Change `disabled` / `required` / `readonly` | Native semantics respected; `refresh()`/`sync()` to update projections |
@@ -281,6 +281,8 @@ Supported mutations:
 | Mutate or search from a synchronous `before*` listener | Unsupported: the event is cancellation-only (except cancelled `beforefilter`, which transfers filtering to the application) |
 | Queue a second creation while one is pending | Not supported: it is ignored; wait for completion and issue a new intent |
 | Other arbitrary structural mutations | No automatic resynchronization guarantee |
+
+`item.option` adoption follows the same authority split: a node already owned by the source keeps its native state exactly, while a detached or foreign node enters as catalogue data without importing its previous live selectedness. Browser-implicit selection still applies when insertion creates the first option of an empty single select.
 
 A synchronous DOM move preserves the engine by deferring teardown to a microtask. A durable removal disposes it; a later reinsertion builds a new instance. This differs deliberately from Date-picker's "disconnect = destroy" rule.
 
@@ -356,9 +358,9 @@ optional debounced load + AbortSignal
   ↓
 local match/filter/score/sort
   ↓
-filter
+render + optional opening
   ↓
-render
+filter (completed-operation notification)
 ```
 
 If `beforefilter` is cancelled, the application owns filtering. It can asynchronously obtain data, call `setResults()`, then call `applyFilter()` without recursively firing `beforefilter`.
@@ -404,7 +406,9 @@ or future-ready:
 
 `loadMore()` is an API seam; the core does not implement virtual scrolling or automatically decide when to fetch another page.
 
-A failed non-abort load renders the same empty-row family as loading with a `cb-error` modifier (`loadError` text, `render.error` seam), emits `combobox:loaderror`, and leaves the native selection untouched. The error row *replaces* the list exactly like loading and is cleared by the next load or a local query — deliberately no retry affordance, so pagination/retry UX stays application-owned.
+Transient rows and remote metadata share one result session. A new remote query replaces the previous session; a response completes it; pagination enriches that same session; application-owned `setResults()` replaces the rows and drops the previous cursor/error/request; `clearResults()`/`sync()` returns ownership to the native catalogue. The cursor therefore cannot be replayed against a newer query or application-owned results.
+
+A failed non-abort load renders the same empty-row family as loading with a `cb-error` modifier (`loadError` text, `render.error` seam), emits `combobox:loaderror`, and leaves the native selection untouched. The error row *replaces* the list exactly like loading and is cleared by the next load, application-owned results or a local query — deliberately no retry affordance, so pagination/retry UX stays application-owned.
 
 ## 7. Events and native integration
 
@@ -423,7 +427,7 @@ on the original source element.
 
 ### Combobox lifecycle events
 
-Namespaced events describe component operations. `before*` events are synchronous, cancellable decision points. They are not mutation hooks: starting another mutation or search from them is unsupported, except that a cancelled `beforefilter` transfers filtering to the application. Operation notifications such as `combobox:select`, `combobox:create`, `combobox:remove` and `combobox:clear` are emitted only after the operation's local commit and value projection.
+Namespaced events describe component operations. `before*` events are synchronous, cancellable decision points. They are not mutation hooks: starting another mutation or search from them is unsupported, except that a cancelled `beforefilter` transfers filtering to the application. Operation notifications such as `combobox:select`, `combobox:create`, `combobox:remove` and `combobox:clear` are emitted only after the operation's local commit and value projection. `filter` follows the same completed-operation rule for filtering: projection and any requested opening are final before it fires, so a listener decision to close the picker is not superseded by a late opening side effect.
 
 Do not fire native value events when a user chooses the already-current value.
 
