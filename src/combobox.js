@@ -74,6 +74,21 @@ import {
  */
 
 /**
+ * One transient result session. The items, pagination cursor, error and request
+ * controller belong together: replacing the session is what invalidates the
+ * metadata produced by its previous owner. `items` stays null until a remote
+ * response or application handoff supplies transient rows.
+ * @internal
+ * @typedef {Object} ResultSession
+ * @property {string} query
+ * @property {AbortController | null} controller
+ * @property {readonly import("./helpers.js").ComboboxItem[] | null} items
+ * @property {string | null} cursor
+ * @property {boolean} loading
+ * @property {*} error
+ */
+
+/**
  * Result of the single creation pipeline. `commitEpoch` is the authority the
  * operation itself produced (or the unchanged authority when it committed
  * nothing), so the post-creation cleanup compares epochs instead of inferring
@@ -510,9 +525,6 @@ export class Combobox {
   /** @type {OriginalState} */
   #original;
 
-  /** @type {AbortController | null} */
-  #loadController = null;
-
   /** @type {WeakMap<HTMLElement, HTMLOptionElement>} */
   #chipOptions = new WeakMap();
 
@@ -527,23 +539,19 @@ export class Combobox {
   /** @type {readonly import("./helpers.js").ComboboxItem[]} */
   #filteredItems = Object.freeze([]);
 
-  /** @type {readonly import("./helpers.js").ComboboxItem[] | null} */
-  #results = null;
+  // Transient results and the metadata produced with them share one lifetime:
+  // replacing this object abandons the cursor, error and in-flight request that
+  // belonged to the previous result owner. `null` means the native catalogue is
+  // authoritative.
+  /** @type {ResultSession | null} */
+  #resultSession = null;
 
   /** @type {HTMLOptionElement[]} */
   #selectionOrder = [];
 
-  /** @type {string | null} */
-  #nextCursor = null;
-
-  #loading = false;
-
   // Set only for an actual async preparation. Refresh must not clear the
   // readonly input projection while that preparation is in flight.
   #creating = false;
-
-  /** @type {*} */
-  #loadError = null;
 
   #query = "";
 
@@ -1161,15 +1169,17 @@ export class Combobox {
   }
 
   #items() {
-    if (!this.#results) return this.#sourceItems();
+    const session = this.#resultSession;
+    if (!session) return this.#sourceItems();
+    if (!session.items) return [];
 
-    if (!this.isSelect) return this.#results;
+    if (!this.isSelect) return session.items;
 
     const byValue = new Map();
     for (const option of this.#selectSource().options) {
       if (!byValue.has(option.value)) byValue.set(option.value, option);
     }
-    return this.#results.map((item) => {
+    return session.items.map((item) => {
       // Option identity is the element, never the value string, so transient
       // items resolve their selected state through their exact option. A plain
       // value falls back to the first matching source option.
@@ -1197,7 +1207,7 @@ export class Combobox {
    * @returns {boolean}
    */
   get busy() {
-    return this.#loading || this.#creating;
+    return this.loading || this.#creating;
   }
 
   /**
@@ -1226,7 +1236,7 @@ export class Combobox {
    * @returns {readonly import("./helpers.js").ComboboxItem[] | null}
    */
   get results() {
-    return this.#results;
+    return this.#resultSession?.items ?? null;
   }
 
   /**
@@ -1245,7 +1255,7 @@ export class Combobox {
    * @returns {string | null}
    */
   get nextCursor() {
-    return this.#nextCursor;
+    return this.#resultSession?.cursor ?? null;
   }
 
   /**
@@ -1254,7 +1264,7 @@ export class Combobox {
    * @returns {boolean}
    */
   get loading() {
-    return this.#loading;
+    return this.#resultSession?.loading ?? false;
   }
 
   /**
@@ -1272,7 +1282,7 @@ export class Combobox {
    * @returns {*}
    */
   get loadError() {
-    return this.#loadError;
+    return this.#resultSession?.error ?? null;
   }
 
   /**
@@ -1357,22 +1367,53 @@ export class Combobox {
    * @returns {this}
    */
   setResults(items) {
-    this.#results = Object.freeze(
-      Array.from(items || [], (item) => toItem(item, this.#fields())).filter((item) => item !== null),
-    );
+    // An application-provided result store supersedes every remote artifact:
+    // the old request is aborted and its cursor/error cannot outlive the
+    // results they were produced for.
+    this.#searchEpoch++;
+    this.#resultSession?.controller?.abort();
+    this.#resultSession = {
+      query: this.#query,
+      controller: null,
+      items: Object.freeze(
+        Array.from(items || [], (item) => toItem(item, this.#fields())).filter((item) => item !== null),
+      ),
+      cursor: null,
+      loading: false,
+      error: null,
+    };
     return this;
   }
 
   clearResults() {
     this.#searchEpoch++;
-    this.#loadController?.abort();
-    this.#loading = false;
-    this.#nextCursor = null;
-    this.#results = null;
-    // A failed load is scoped to the newest search: any later local query,
-    // successful load or explicit clear drops the stale error row.
-    this.#loadError = null;
+    this.#resultSession?.controller?.abort();
+    this.#resultSession = null;
     return this;
+  }
+
+  /**
+   * A newer search intent withdraws remote ownership from the current result
+   * store without deleting rows the application may still be projecting.
+   * Metadata produced by the old remote owner cannot be reused for the new
+   * query, while a cancelled filtering handoff may keep the rows themselves.
+   */
+  #deactivateRemoteMetadata() {
+    const session = this.#resultSession;
+    if (!session) return;
+    session.controller?.abort();
+    // Keep rows already handed to the picker as mere transient data, under a
+    // new owner. Their remote cursor/error/request do not transfer with them.
+    this.#resultSession = session.items
+      ? {
+          query: this.#query,
+          controller: null,
+          items: session.items,
+          cursor: null,
+          loading: false,
+          error: null,
+        }
+      : null;
   }
 
   /**
@@ -1997,8 +2038,7 @@ export class Combobox {
     // A new search intent supersedes any pending remote one, even when
     // beforefilter is cancelled below: a stale response must never overwrite
     // results the application supplies from its handler.
-    this.#loadController?.abort();
-    this.#loading = false;
+    this.#deactivateRemoteMetadata();
 
     const before = emit(
       this.#inputEl(),
@@ -2025,14 +2065,7 @@ export class Combobox {
     }
 
     this.#applyFilter(this.#query);
-    emit(this.#inputEl(), "filter", {
-      query: this.#query,
-      combobox: this,
-      items: this.#filteredItems,
-      source: this.source,
-    });
-
-    if (canShow()) this.show();
+    this.#notifyFilter({ show: canShow() });
   }
 
   /**
@@ -2080,14 +2113,7 @@ export class Combobox {
     if (this.mode !== "enhanced" || !this.#alive()) return this;
     this.#query = String(query ?? "");
     this.#applyFilter(this.#query);
-    emit(this.#inputEl(), "filter", {
-      query: this.#query,
-      combobox: this,
-      items: this.#filteredItems,
-      source: this.source,
-      manual: true,
-    });
-    if (show) this.show();
+    this.#notifyFilter({ show, manual: true });
     return this;
   }
 
@@ -2108,12 +2134,33 @@ export class Combobox {
    */
   async #load(query, { cursor = null, append = false, debounce = false, show = () => false } = {}) {
     if (!this.#alive()) return false;
-    if (!append) this.#nextCursor = null;
-    this.#loadController?.abort();
-    this.#loadController = new AbortController();
-    const signal = this.#loadController.signal;
-    this.#loading = false;
-    this.#loadError = null;
+
+    let session = this.#resultSession;
+    if (!append || !session || session.query !== query) {
+      // A new remote search owns a new session. Replacing the object is what
+      // retires the previous cursor, error and response continuity.
+      session?.controller?.abort();
+      session = {
+        query,
+        controller: null,
+        items: null,
+        cursor: null,
+        loading: false,
+        error: null,
+      };
+      this.#resultSession = session;
+    }
+
+    // Pagination enriches the same session, but only one page request owns it
+    // at a time. Aborting the previous controller makes the older continuation
+    // inert even when both requests resolve in the same task queue.
+    session.controller?.abort();
+    const controller = new AbortController();
+    session.controller = controller;
+    const signal = controller.signal;
+    session.loading = false;
+    session.error = null;
+    const current = () => this.#resultSession === session && session.controller === controller;
 
     if (debounce && Number(this.options.debounce) > 0) {
       try {
@@ -2134,9 +2181,15 @@ export class Combobox {
       },
       { cancelable: true },
     );
-    if (before.defaultPrevented || signal.aborted || !this.#alive() || this.#pendingResets) return false;
+    if (before.defaultPrevented || signal.aborted || !current() || !this.#alive() || this.#pendingResets) {
+      // A vetoed first load has no transient owner at all: filtering falls
+      // back to the native catalogue. A vetoed page keeps the rows already
+      // belonging to its pagination session.
+      if (before.defaultPrevented && !session.items && current()) this.#resultSession = null;
+      return false;
+    }
 
-    this.#loading = true;
+    session.loading = true;
     this.#renderList();
     if (show()) this.show();
 
@@ -2148,16 +2201,19 @@ export class Combobox {
         source: this.source,
         input: this.#inputEl(),
       });
-      if (signal.aborted || !this.#alive() || this.#pendingResets) return false;
+      if (signal.aborted || !current() || !this.#alive() || this.#pendingResets) return false;
 
       const items = Array.isArray(result) ? result : result?.items;
       if (items) {
-        const merged = append && this.#results ? [...this.#results, ...items] : items;
-        this.setResults(merged);
+        const merged = append && session.items ? [...session.items, ...items] : items;
+        session.items = Object.freeze(
+          Array.from(merged, (item) => toItem(item, this.#fields())).filter((item) => item !== null),
+        );
       }
       // Keep the cursor contract open for future paged loading without
-      // implementing virtual/infinite scrolling in the core.
-      this.#nextCursor = Array.isArray(result) ? null : (result?.cursor ?? null);
+      // implementing virtual/infinite scrolling in the core. It lives on the
+      // session whose response produced it.
+      session.cursor = Array.isArray(result) ? null : (result?.cursor ?? null);
 
       emit(this.source, "combobox:load", {
         query,
@@ -2167,12 +2223,18 @@ export class Combobox {
       return true;
     } catch (error) {
       const caught = /** @type {any} */ (error);
-      if (signal.aborted || !this.#alive() || this.#pendingResets || caught?.name === "AbortError")
+      if (
+        signal.aborted ||
+        !current() ||
+        !this.#alive() ||
+        this.#pendingResets ||
+        caught?.name === "AbortError"
+      )
         return false;
       // The error row mirrors loading: it replaces the list for this query and
       // is cleared by the next successful load or local search. Long-lived
       // selection lives on the native source and is untouched by a failed load.
-      this.#loadError = caught;
+      session.error = caught;
       emit(this.source, "combobox:loaderror", {
         query,
         combobox: this,
@@ -2180,7 +2242,7 @@ export class Combobox {
       });
       return false;
     } finally {
-      if (!signal.aborted) this.#loading = false;
+      if (this.#resultSession === session && session.controller === controller) session.loading = false;
     }
   }
 
@@ -2224,6 +2286,23 @@ export class Combobox {
     this.#setActive(
       this.options.autoselectFirst ? this.visibleItems.findIndex((item) => !item.disabled) : -1,
     );
+  }
+
+  /**
+   * Complete a filtering operation, then notify it. Opening belongs to the
+   * operation itself: a `filter` listener may still hide the picker, but no
+   * notification-time work may reopen it afterwards.
+   * @param {{ show?: boolean, manual?: boolean }} [options]
+   */
+  #notifyFilter({ show = false, manual = false } = {}) {
+    if (show) this.show();
+    emit(this.#inputEl(), "filter", {
+      query: this.#query,
+      combobox: this,
+      items: this.#filteredItems,
+      source: this.source,
+      ...(manual ? { manual: true } : {}),
+    });
   }
 
   /**
@@ -2286,8 +2365,7 @@ export class Combobox {
     // normal search, it supersedes a remote response still in flight even
     // when the application cancels the filtering handoff below.
     ++this.#searchEpoch;
-    this.#loadController?.abort();
-    this.#loading = false;
+    this.#deactivateRemoteMetadata();
     const closeEpoch = this.#closeEpoch;
     const projected = this.#filteredItems;
     const before = emit(
@@ -2311,13 +2389,7 @@ export class Combobox {
     // it must not repaint over that explicit projection.
     if (this.#filteredItems === projected) this.#applyFilter(this.#query);
     if (before.defaultPrevented || this.#pendingResets) return;
-    emit(this.#inputEl(), "filter", {
-      query: this.#query,
-      combobox: this,
-      items: this.#filteredItems,
-      source: this.source,
-    });
-    if (show && closeEpoch === this.#closeEpoch) this.show();
+    this.#notifyFilter({ show: show && closeEpoch === this.#closeEpoch });
   }
 
   /* ---------------------------------------------------------------------- */
@@ -2340,9 +2412,9 @@ export class Combobox {
       return;
     }
 
-    if (this.#loadError) {
+    if (this.loadError) {
       this.#setActive(-1);
-      const rendered = this.options.render.error?.(this.#query, { error: this.#loadError, combobox: this });
+      const rendered = this.options.render.error?.(this.#query, { error: this.loadError, combobox: this });
       this.#listEl().append(
         createStatusRow({ modifier: "cb-error", content: rendered ?? this.options.messages.loadError }),
       );
@@ -3642,17 +3714,25 @@ export class Combobox {
   /* ---------------------------------------------------------------------- */
 
   /**
-   * Add a catalogue option to the select.
+   * Add a catalogue option to the select. This operation owns the catalogue
+   * only; use `select()` for an authorized live-selection mutation.
    * @param {*} rawItem
-   * @param {{ selected?: boolean }} [options]
    * @returns {HTMLOptionElement}
    */
-  addOption(rawItem, { selected = false } = {}) {
-    const option = this.#addOptionNode(rawItem, { selected });
-    // A public catalogue mutation is synchronous and immediately projected.
-    // A catalogue-only addition must not overwrite the transient typed query;
-    // selecting the new option is a value mutation and uses the full projection.
-    if (selected) this.refresh();
+  addOption(rawItem) {
+    if (!this.isSelect) throw new TypeError("addOption() is only available for select-backed comboboxes");
+    const selectionBefore = Array.from(this.#selectSource().selectedOptions);
+    const option = this.#addOptionNode(rawItem);
+    const selectionAfter = Array.from(this.#selectSource().selectedOptions);
+    // The browser remains an authority too: appending the first option to an
+    // empty single select implicitly selects it. Project that native transition
+    // even though the API call itself only changed the catalogue.
+    const selectionChanged =
+      selectionBefore.length !== selectionAfter.length ||
+      selectionBefore.some((selected, index) => selected !== selectionAfter[index]);
+    // A catalogue-only addition must not overwrite the transient typed query.
+    // A browser-selected option is native value state and uses the full projection.
+    if (selectionChanged) this.refresh();
     else if (this.mode === "enhanced") this.#applyFilter(this.#query);
     return option;
   }
@@ -3890,20 +3970,23 @@ export class Combobox {
   }
 
   async loadMore() {
-    if (!this.#alive() || !this.#nextCursor || typeof this.options.load !== "function") return false;
-    const cursor = this.#nextCursor;
+    const session = this.#resultSession;
+    if (!this.#alive() || !session?.cursor || typeof this.options.load !== "function") return false;
+    const cursor = session.cursor;
     const searchEpoch = this.#searchEpoch;
-    const pending = this.#load(this.#query, { cursor, append: true, debounce: false });
-    const controller = this.#loadController;
+    const pending = this.#load(session.query, { cursor, append: true, debounce: false });
+    const controller = session.controller;
     const loaded = await pending;
     if (
       !this.#alive() ||
       this.#pendingResets ||
       searchEpoch !== this.#searchEpoch ||
-      controller !== this.#loadController ||
-      controller?.signal.aborted
+      this.#resultSession !== session ||
+      session.controller !== controller
     )
       return false;
+    // A failed or vetoed page still ends the loading projection; successful
+    // pages additionally expose their appended rows through the same pass.
     this.#applyFilter(this.#query);
     return loaded;
   }
@@ -4001,7 +4084,7 @@ export class Combobox {
   dispose() {
     if (this.#abortController.signal.aborted) return;
     if (instances.get(this.source) === this) instances.delete(this.source);
-    this.#loadController?.abort();
+    this.#resultSession?.controller?.abort();
     this.#abortController.abort();
 
     if (this.mode === "fallback") {

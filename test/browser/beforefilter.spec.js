@@ -167,6 +167,20 @@ test("manual applyFilter never fires beforefilter", async ({ page }) => {
   expect(state.rows).toEqual(["Manual row"]);
 });
 
+test("filter notifies after the requested opening and cannot be reopened by it", async ({ page }) => {
+  const state = await page.evaluate(async () => {
+    const combo = Combobox.getOrCreateInstance(document.getElementById("capped"));
+    const openDuringFilter = [];
+    combo.input.addEventListener("filter", () => {
+      openDuringFilter.push(combo.isOpen());
+      combo.hide();
+    });
+    combo.applyFilter("One", { show: true });
+    return { openDuringFilter, openAfterNotification: combo.isOpen() };
+  });
+  expect(state).toEqual({ openDuringFilter: [true], openAfterNotification: false });
+});
+
 test("focus stays in the search input while results are replaced", async ({ page }) => {
   const state = await page.evaluate(async () => {
     const combo = Combobox.getOrCreateInstance(document.getElementById("capped"));

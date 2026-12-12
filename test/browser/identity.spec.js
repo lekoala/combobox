@@ -204,7 +204,7 @@ test.describe("Native option identity", () => {
       document.body.append(select);
       const combo = Combobox.getOrCreateInstance(select);
       // A materialized selection (creation/remote), now a real native option.
-      combo.addOption({ value: "plum", label: "Plum" }, { selected: true });
+      combo.select({ value: "plum", label: "Plum" });
       const before = {
         values: Array.from(select.selectedOptions, (o) => o.value),
         count: select.options.length,

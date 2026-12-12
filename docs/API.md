@@ -483,6 +483,9 @@ locally-known options, `setQuery` is the intended call.
 ### `setResults(items)`
 
 Sets transient picker results. Does not rewrite the native select catalogue.
+The handoff starts a new result session: it aborts any pending remote load and
+drops the cursor/error that belonged to the previous result owner. It is
+normally followed by `applyFilter()` after a cancelled `beforefilter`.
 
 ### `clearResults()`
 
@@ -565,13 +568,17 @@ load: async (query, {
 `loadMore()` is a cursor seam, not an infinite-scroll implementation.
 It returns `true` only when a page was applied to the current live instance;
 missing cursors, cancelled/failed loads and superseded requests return `false`.
-Starting another remote query or clearing results (including a local query
-below the loading threshold or `sync()`) invalidates the previous cursor.
-Pending searches and pages cannot restore results or render after `dispose()`.
+Cancelling a first `combobox:beforeload` lets the normal pipeline filter the
+native catalogue; cancelling a page keeps the rows already loaded for that
+pagination session.
+Starting another remote query, providing application-owned results or clearing
+results (including a local query below the loading threshold or `sync()`)
+invalidates the previous cursor. Pending searches and pages cannot restore
+results or render after `dispose()`.
 
 Remote/transient results never rewrite the native catalogue. Selecting a remote result materializes **that one** native option (`addOption`); unpublished results are dropped by `clearResults()`, a below-threshold local query, or `sync()`.
 
-A failed `load` (non-abort rejection) shows the same `.cb-empty` family as loading with a `cb-error` modifier (text from `messages.loadError`, overridable via `render.error(query, { error, combobox })`), keeps the selection intact, and emits `combobox:loaderror`. The error row is cleared by the next `load()` that runs or by a local query that clears the result store. There is deliberately no built-in retry affordance — retry/pagination is application-owned. Returns are `[item…]` or `{ items, cursor }`; `cursor` is stored in `combobox.nextCursor` and fed back into `load(query, { cursor })` by `loadMore()`, which appends results and never bypasses `maxOptions`.
+A failed `load` (non-abort rejection) shows the same `.cb-empty` family as loading with a `cb-error` modifier (text from `messages.loadError`, overridable via `render.error(query, { error, combobox })`), keeps the selection intact, and emits `combobox:loaderror`. The error belongs to the result session that produced it: it is cleared by the next `load()` that runs, by application-owned `setResults()`, or by a local query that clears the result store. There is deliberately no built-in retry affordance — retry/pagination is application-owned. Returns are `[item…]` or `{ items, cursor }`; `cursor` is stored with that same session, exposed as `combobox.nextCursor` and fed back into `load(query, { cursor })` by `loadMore()`, which appends results and never bypasses `maxOptions`.
 
 `render.error` controls the visible DOM; the live status announcement comes from
 `messages.loadError`. When a custom error renderer changes the meaning of the
@@ -782,7 +789,7 @@ combo.select("existing-value");
 const removed = combo.remove("value");      // boolean
 const removedExact = combo.remove(option);  // boolean (exact <option>)
 const cleared = combo.clear();              // boolean
-combo.addOption(item, { selected: false });
+combo.addOption(item); // catalogue only
 combo.getSelectedValues();
 combo.getSelectedItems();
 ```
@@ -834,9 +841,11 @@ toggle. Reaching `maxItems` never blocks a deselection; it only blocks additions
 - `remove(valueOrOption)` takes an exact `<option>` (e.g. the one behind a chip) or a
   string (the first selected occurrence in the current order).
 - `addOption()` always appends a new native option — it never dedupes by `value` — unless
-  `item.option` is passed, in which case that exact option is adopted. The addition is synchronous and immediately projected (unlike direct DOM mutation, which needs `sync()`).
-- `addOption(item, { selected: true })` changes live selection only; it never
-  changes `defaultSelected` or rewrites the baseline used by `form.reset()`.
+  `item.option` is passed, in which case that exact option is adopted. The addition is synchronous and immediately projected (unlike direct DOM mutation, which needs `sync()`). It owns the catalogue only and never runs the live-selection pipeline: use `select(item)` (or `select(combo.addOption(item))` when the exact new identity matters) for an authorized selection.
+- The browser remains the native authority even during a catalogue mutation:
+  appending the first option to an initially empty single `<select>` implicitly
+  selects it, and the combobox projects that native selection. No synthetic
+  `input`/`change` pair is emitted for this browser-side effect.
 - The display label of a native option is its `label` property (the `label`
   attribute when authored, otherwise the text) — picker rows, chips and the
   single-select field all read it, never raw `textContent`.
@@ -958,7 +967,9 @@ filter
 ```
 
 `filter` fires with `manual: true` when triggered through `applyFilter()`.
-Both expose the query in `event.detail.query`.
+Both expose the query in `event.detail.query`. `filter` is a completed-operation
+notification: list projection and a requested opening are already finished, so
+a listener that calls `hide()` is not reopened by the filtering operation.
 
 ### Loading
 

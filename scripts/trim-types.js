@@ -3,7 +3,14 @@ import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = "dist/types";
-const internals = ["SelectionCommit", "CreationOutcome", "AttributeSnapshot", "OriginalState", "ViewState"];
+const internals = [
+  "SelectionCommit",
+  "CreationOutcome",
+  "ResultSession",
+  "AttributeSnapshot",
+  "OriginalState",
+  "ViewState",
+];
 const path = join(root, "combobox.d.ts");
 let output = readFileSync(path, "utf8");
 
