@@ -2035,7 +2035,7 @@
     #shouldLoad(query) {
       return shouldLoadRemote(this, query);
     }
-    async#load(query, { cursor = null, append = false, debounce = false, show = () => false } = {}) {
+    async #load(query, { cursor = null, append = false, debounce = false, show = () => false } = {}) {
       if (!this.#alive())
         return false;
       let session = this.#resultSession;

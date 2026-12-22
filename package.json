@@ -20,7 +20,7 @@
   },
   "homepage": "https://github.com/lekoala/combobox",
   "bugs": "https://github.com/lekoala/combobox/issues",
-  "packageManager": "bun@1.4.3",
+  "packageManager": "bun@1.5.0",
   "customElements": "custom-elements.json",
   "keywords": [
     "combobox",
