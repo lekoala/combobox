@@ -17,6 +17,42 @@ For migrations from other libraries, see [Tom Select](MIGRATION_FROM_TOM_SELECT.
 <combo-box create>
 ```
 
+## Upgrading to 0.10
+
+- **`addOption()` no longer selects.** The `{ selected: true }` option was
+  removed and is ignored without an error, so search your code for it. Use
+  `select(item)` to add and select an item, or select the returned option when
+  its exact identity matters.
+
+```js
+// Before
+combo.addOption({ value: "42", label: "New" }, { selected: true });
+
+// After
+combo.select({ value: "42", label: "New" });
+
+// Or, to always append a distinct option, even with a duplicate value:
+combo.select(combo.addOption({ value: "42", label: "New" }));
+```
+
+  Unlike the old option, `select()` honors `maxItems` and
+  `combobox:beforeselect`, and emits native `input`/`change` events when the
+  value changes. To load server state with preselected options, use
+  `setOptions()`.
+- **An adopted `<option>` does not bring its selection with it.** Passing a
+  detached option, or one from another select, as `item.option` adds it
+  unselected. Call `select(option)` afterwards if needed.
+- **`setResults()` takes over from the remote search.** It aborts the pending
+  request and drops its cursor and error, so `loadMore()` returns `false`
+  afterwards. If you transformed results in a `combobox:load` listener and rely
+  on pagination, transform them inside `load()` instead.
+- **`filter` fires after the picker opens.** A listener can now call `hide()`
+  without the same filtering operation reopening the picker.
+- **`load()` must return an array or `{ items, cursor }`.** Resolving with
+  nothing now shows no results instead of keeping the previous results or native
+  catalogue. Use `shouldLoad` or `min-chars` to filter the native catalogue
+  locally.
+
 ## Upgrading to 0.9
 
 - **`guards.add` was removed.** Move asynchronous authorization or confirmation

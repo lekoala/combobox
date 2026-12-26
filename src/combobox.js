@@ -1370,6 +1370,7 @@ export class Combobox {
     // An application-provided result store supersedes every remote artifact:
     // the old request is aborted and its cursor/error cannot outlive the
     // results they were produced for.
+    const wasLoading = this.loading;
     this.#searchEpoch++;
     this.#resultSession?.controller?.abort();
     this.#resultSession = {
@@ -1382,6 +1383,9 @@ export class Combobox {
       loading: false,
       error: null,
     };
+    // The superseded search no longer projects its own completion, so the
+    // handoff that retired it must also replace its loading row.
+    if (wasLoading && this.#alive()) this.#applyFilter(this.#query);
     return this;
   }
 
