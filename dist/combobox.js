@@ -1529,6 +1529,7 @@
       return this.#picker?.status ?? null;
     }
     setResults(items) {
+      const wasLoading = this.loading;
       this.#searchEpoch++;
       this.#resultSession?.controller?.abort();
       this.#resultSession = {
@@ -1539,6 +1540,8 @@
         loading: false,
         error: null
       };
+      if (wasLoading && this.#alive())
+        this.#applyFilter(this.#query);
       return this;
     }
     clearResults() {

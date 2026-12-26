@@ -14,7 +14,8 @@ The changelog highlights user-facing changes rather than listing every build, de
 
 ### Changed
 
-- `setResults()` now starts a new transient result session: application-owned results abort the previous remote request and cannot inherit its pagination cursor or load error.
+- `setResults()` now starts a new transient result session: application-owned results abort the previous remote request and cannot inherit its pagination cursor or load error. Called while a load is in progress, including from a `combobox:load` or `combobox:loaderror` listener, it immediately replaces the loading row with the supplied results.
+- A `load()` callback that resolves without an array or `{ items }` now yields no results instead of keeping the previous results or native catalogue. Return `[]` for an empty result, or use `shouldLoad`/`minChars` to filter the native catalogue locally.
 - `filter` is now a completed-operation notification: result projection and any requested opening are final before it fires, so a listener that hides the picker is not reopened by that filtering operation.
 
 ### Fixed

@@ -1332,6 +1332,67 @@ test.describe("Superseded remote responses", () => {
     });
   });
 
+  for (const moment of ["while pending", "from combobox:load", "from combobox:loaderror"]) {
+    test(`application results supplied ${moment} replace the loading row`, async ({ page }) => {
+      const state = await page.evaluate(async (moment) => {
+        const source = document.createElement("select");
+        document.body.append(source);
+        let settle;
+        const combo = new Combobox(source, {
+          debounce: 0,
+          load: () =>
+            new Promise((resolve, reject) => {
+              settle = () =>
+                moment === "from combobox:loaderror"
+                  ? reject(new Error("Offline"))
+                  : resolve({ items: [{ value: "remote", label: "Remote ab" }], cursor: "next" });
+            }),
+        });
+        const handOff = () => combo.setResults([{ value: "app", label: "Application ab" }]);
+        if (moment !== "while pending") source.addEventListener(moment.slice(5), handOff);
+        const search = combo.search("ab", { show: true });
+        const loadingBefore = combo.listbox.querySelector(".cb-loading") !== null;
+        if (moment === "while pending") handOff();
+        settle();
+        await search;
+        return {
+          loadingBefore,
+          loadingAfter: combo.listbox.querySelector(".cb-loading") !== null,
+          rows: [...combo.listbox.querySelectorAll(".cb-option")].map((row) => row.textContent),
+          loading: combo.loading,
+          error: combo.loadError,
+          cursor: combo.nextCursor,
+          open: combo.isOpen(),
+          nativeOptions: source.options.length,
+        };
+      }, moment);
+      expect(state).toEqual({
+        loadingBefore: true,
+        loadingAfter: false,
+        rows: ["Application ab"],
+        loading: false,
+        error: null,
+        cursor: null,
+        open: true,
+        nativeOptions: 0,
+      });
+    });
+  }
+
+  test("setResults() after dispose during a load leaves the restored source untouched", async ({ page }) => {
+    const markers = await page.evaluate(() => {
+      const source = document.createElement("select");
+      source.innerHTML = "<option>Alpha</option><option>Beta</option>";
+      document.body.append(source);
+      const combo = new Combobox(source, { debounce: 0, load: () => new Promise(() => {}) });
+      combo.search("alpha");
+      combo.dispose();
+      combo.setResults([{ value: "Alpha", label: "Alpha" }]);
+      return [...source.options].map((option) => option.hasAttribute("data-filtered"));
+    });
+    expect(markers).toEqual([false, false]);
+  });
+
   test("application-owned results retire the previous pagination cursor", async ({ page }) => {
     const state = await page.evaluate(async () => {
       const source = document.createElement("select");

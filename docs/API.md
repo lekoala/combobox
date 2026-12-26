@@ -487,6 +487,12 @@ The handoff starts a new result session: it aborts any pending remote load and
 drops the cursor/error that belonged to the previous result owner. It is
 normally followed by `applyFilter()` after a cancelled `beforefilter`.
 
+When a load is in progress (including from a `combobox:load` or
+`combobox:loaderror` listener), the supplied results immediately replace the
+loading row using the current query. The superseded search does not emit
+`filter`; call `applyFilter()` when you need that notification, another query or
+an explicit opening.
+
 ### `clearResults()`
 
 Returns to source-backed results, aborts any pending load and invalidates its
