@@ -6,6 +6,8 @@ The changelog highlights user-facing changes rather than listing every build, de
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-26
+
 ### Removed
 
 - **Breaking:** `addOption()` no longer accepts `{ selected: true }` and no longer mutates live selection. Use `select(item)`, or `select(addOption(item))` when the exact new option identity matters; `setOptions()` remains the catalogue hydration API for authored/preselected server state.
@@ -285,7 +287,8 @@ The changelog highlights user-facing changes rather than listing every build, de
 - Native form values, validation, `input`/`change`, reset and progressive fallback, without a separate JavaScript form model.
 - ESM and classic browser builds, styling hooks, documentation, demos and browser tests.
 
-[Unreleased]: https://github.com/lekoala/combobox/compare/0.9.0...master
+[Unreleased]: https://github.com/lekoala/combobox/compare/0.10.0...master
+[0.10.0]: https://github.com/lekoala/combobox/compare/0.9.0...0.10.0
 [0.9.0]: https://github.com/lekoala/combobox/compare/0.8.3...0.9.0
 [0.8.3]: https://github.com/lekoala/combobox/compare/0.8.2...0.8.3
 [0.8.2]: https://github.com/lekoala/combobox/compare/0.8.1...0.8.2
