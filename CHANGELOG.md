@@ -6,6 +6,11 @@ The changelog highlights user-facing changes rather than listing every build, de
 
 ## [Unreleased]
 
+### Fixed
+
+- `move()` now truncates fractional target indexes before clamping them, so reorder events report real integer positions and fractional no-ops emit nothing.
+- `select()` and picker row activation that replace or clear the query while a remote search is still pending now retire that search; its late response or page no longer replaces the committed state or emits `combobox:load`. In `toggleSelected` mode, an activation that keeps the query leaves a pending response or page for that same query alive.
+
 ## [0.10.0] - 2026-12-26
 
 ### Removed

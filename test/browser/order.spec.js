@@ -386,6 +386,40 @@ test.describe("Invalid reorder targets", () => {
     expect(state.values).toEqual(["a", "b", "c"]);
     expect(state.reorderEvents).toBe(0);
   });
+
+  test("move() reports integer positions for fractional targets and refuses fractional no-ops", async ({
+    page,
+  }) => {
+    test.skip(!(await modernSupported(page)), MODERN);
+    const state = await page.evaluate(() => {
+      const form = document.createElement("form");
+      form.innerHTML = `<select name="order" multiple>
+      <option value="a" selected>A</option>
+      <option value="b" selected>B</option>
+      <option value="c" selected>C</option>
+    </select>`;
+      document.body.append(form);
+      const select = form.querySelector("select");
+      const combo = Combobox.getOrCreateInstance(select, { selectionOrder: "selected" });
+      const reorders = [];
+      select.addEventListener("combobox:reorder", (event) =>
+        reorders.push({ from: event.detail.from, to: event.detail.to, values: event.detail.values }),
+      );
+      const fractionalNoop = combo.move("a", 0.5);
+      const moved = combo.move("c", 1.5);
+      const result = { fractionalNoop, moved, values: combo.getSelectedValues(), reorders };
+      combo.dispose();
+      form.remove();
+      return result;
+    });
+
+    expect(state).toEqual({
+      fractionalNoop: false,
+      moved: true,
+      values: ["a", "c", "b"],
+      reorders: [{ from: 2, to: 1, values: ["a", "c", "b"] }],
+    });
+  });
 });
 
 test.describe("Reorder model ownership", () => {

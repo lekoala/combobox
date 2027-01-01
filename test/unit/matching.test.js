@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import * as fc from "fast-check";
 import {
   fuzzyMatch,
   matchesField,
@@ -49,6 +50,35 @@ test("rankByScore passes the input index to the scorer and is tie-stable", () =>
   });
   expect(result).toEqual(["c", "a", "b"]);
   expect(seen).toEqual([0, 1, 2, 3, 4]);
+});
+
+test("rankByScore keeps generated ties stable and ordering descending", async () => {
+  const scoreValue = fc.oneof(fc.integer({ min: -5, max: 5 }), fc.constant(false), fc.constant(null));
+  await fc.assert(
+    fc.property(fc.array(scoreValue, { maxLength: 30 }), (scores) => {
+      const items = scores.map((_, index) => `item-${index}`);
+      const positions = new Map(items.map((item, index) => [item, index]));
+      const seenIndexes = [];
+      const actual = rankByScore(items, (_item, index) => {
+        seenIndexes.push(index);
+        return scores[index];
+      });
+
+      expect(seenIndexes).toEqual(scores.map((_, index) => index));
+      const eligible = items.filter((_, index) => scores[index] !== false && scores[index] !== null);
+      expect(actual).toHaveLength(eligible.length);
+      expect([...actual].sort()).toEqual([...eligible].sort());
+      for (let index = 1; index < actual.length; index++) {
+        const previousPosition = positions.get(actual[index - 1]);
+        const currentPosition = positions.get(actual[index]);
+        const previous = scores[previousPosition];
+        const current = scores[currentPosition];
+        expect(previous).toBeGreaterThanOrEqual(current);
+        if (previous === current) expect(previousPosition).toBeLessThan(currentPosition);
+      }
+    }),
+    { numRuns: 500 },
+  );
 });
 
 test("fuzzyMatch matches full substrings and order-preserving subsequences", () => {

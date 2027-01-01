@@ -343,6 +343,68 @@ test("toggle-selected keeps a non-empty query and emits no filter", async ({ pag
   expect(filterEvents).toBe(0);
 });
 
+test("toggle-selected activation keeps a debounced remote load for the same query alive", async ({
+  page,
+}) => {
+  const state = await page.evaluate(async () => {
+    const select = document.getElementById("tags");
+    let loadCalls = 0;
+    let loads = 0;
+    let releaseLoad;
+    select.addEventListener("combobox:load", () => loads++);
+    const combo = Combobox.getOrCreateInstance(select, {
+      toggleSelected: true,
+      debounce: 25,
+      load: () => {
+        loadCalls++;
+        return new Promise((resolve) => {
+          releaseLoad = () => resolve([{ value: "remote-banana", label: "Remote Banana" }]);
+        });
+      },
+    });
+
+    combo.input.focus();
+    await combo.search("", { show: true, reason: "api" });
+    combo.input.value = "an";
+    const pendingSearch = combo.search("an", { show: true, reason: "input" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const bananaRow = Array.from(combo.listbox.querySelectorAll(".cb-option")).find((row) =>
+      row.textContent.includes("Banana"),
+    );
+    bananaRow.click();
+    const atSelection = {
+      input: combo.input.value,
+      loading: combo.loading,
+      selected: Array.from(select.selectedOptions, (option) => option.value),
+    };
+
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    const afterDebounce = { loadCalls, loading: combo.loading };
+    releaseLoad?.();
+    await pendingSearch;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const result = {
+      atSelection,
+      afterDebounce,
+      loads,
+      input: combo.input.value,
+      rows: combo.filteredItems.map((item) => item.value),
+      selected: Array.from(select.selectedOptions, (option) => option.value),
+    };
+    combo.dispose();
+    return result;
+  });
+
+  expect(state).toEqual({
+    atSelection: { input: "an", loading: false, selected: ["1", "2"] },
+    afterDebounce: { loadCalls: 1, loading: true },
+    loads: 1,
+    input: "an",
+    rows: ["remote-banana"],
+    selected: ["1", "2"],
+  });
+});
+
 test("toggle-selected falls back to the neighbor when the row leaves", async ({ page }) => {
   await page.evaluate(async () => {
     const select = document.getElementById("tags");
