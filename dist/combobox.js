@@ -104,7 +104,7 @@
     const target = Number(index);
     if (!Number.isFinite(target))
       return null;
-    const to = Math.max(0, Math.min(target, order.length - 1));
+    const to = Math.max(0, Math.min(Math.trunc(target), order.length - 1));
     if (from === to)
       return null;
     order.splice(to, 0, ...order.splice(from, 1));
@@ -1807,7 +1807,10 @@
     #activateItem(item) {
       if (this.#toggleSelected(item))
         return;
-      this.#selectItem(item, { keepQuery: this.isMultiple && this.options.toggleSelected });
+      this.#selectItem(item, {
+        keepQuery: this.isMultiple && this.options.toggleSelected,
+        retirePendingLoad: true
+      });
     }
     #claimTokenCommit(event) {
       if (!this.isMultiple || !this.#separatorsActive())
@@ -2474,7 +2477,8 @@
       keepQuery = false,
       finalize = undefined,
       leaving = false,
-      closeEpoch = undefined
+      closeEpoch = undefined,
+      retirePendingLoad = false
     } = {}) {
       if (item.disabled)
         return false;
@@ -2501,7 +2505,13 @@
         this.hide();
         return false;
       }
-      return this.#commitItemSelection(option, item, { keepQuery, finalize, leaving, closeEpoch });
+      return this.#commitItemSelection(option, item, {
+        keepQuery,
+        finalize,
+        leaving,
+        closeEpoch,
+        retirePendingLoad
+      });
     }
     #alive() {
       return instances.get(this.source) === this && !this.#abortController.signal.aborted;
@@ -2518,7 +2528,13 @@
       const commit = this.#commitEpoch;
       return () => this.#alive() && !this.#pendingResets && this.#commitEpoch === commit;
     }
-    #commitItemSelection(option, item, { keepQuery = false, finalize = undefined, leaving = false, closeEpoch = undefined } = {}) {
+    #commitItemSelection(option, item, {
+      keepQuery = false,
+      finalize = undefined,
+      leaving = false,
+      closeEpoch = undefined,
+      retirePendingLoad = false
+    } = {}) {
       if (this.isSelect && option)
         item = { ...item, option, selected: true };
       if (item.disabled)
@@ -2576,7 +2592,7 @@
                 this.search("", { show: showAfterCommit, reason: "select" });
             }
             finalize?.();
-          }, { deferFilter: localSelectFilter });
+          }, { deferFilter: localSelectFilter, retirePendingLoad });
         } else {
           selectOption.selected = true;
           this.#selectionOrder = [selectOption];
@@ -2585,14 +2601,14 @@
             if (this.#closeOnSelect())
               this.hide();
             finalize?.();
-          });
+          }, { retirePendingLoad });
         }
       } else {
         this.source.value = item.value;
         commitEpoch = this.#commit(() => {
           this.hide();
           finalize?.();
-        });
+        }, { retirePendingLoad });
       }
       if (!this.#alive())
         return { committed: true, commitEpoch, option };
@@ -2636,7 +2652,12 @@
           }
           if (!token && !this.#canCreate(term, input))
             return null;
-          const selection = this.#selectItem(existing, { keepQuery: token, finalize, leaving, closeEpoch });
+          const selection = this.#selectItem(existing, {
+            keepQuery: token,
+            finalize,
+            leaving,
+            closeEpoch
+          });
           if (selection === false || !selection.committed)
             return null;
           return {
@@ -3040,9 +3061,15 @@
       }
       return commitEpoch;
     }
-    #commit(finalize = undefined, { deferFilter = false } = {}) {
+    #commit(finalize = undefined, { deferFilter = false, retirePendingLoad = false } = {}) {
       this.source.removeAttribute("aria-invalid");
       this.#inputEl()?.removeAttribute("aria-invalid");
+      const session = this.#resultSession;
+      const pendingRemote = session?.controller && (session.loading || !session.items && !session.error);
+      if (retirePendingLoad && pendingRemote) {
+        ++this.#searchEpoch;
+        this.#deactivateRemoteMetadata();
+      }
       this.#projectValue({ deferFilter });
       finalize?.();
       return this.#dispatchNativeValueEvents();
@@ -3082,7 +3109,7 @@
           return false;
         if (itemOrValue instanceof HTMLOptionElement)
           item.option = itemOrValue;
-        const selection = this.#selectItem(item, { materialize: true });
+        const selection = this.#selectItem(item, { materialize: true, retirePendingLoad: true });
         return selection !== false && selection.committed;
       }
       const value = String(itemOrValue);
@@ -3090,7 +3117,10 @@
       const found = foundRaw ? foundRaw : null;
       if (!found)
         return false;
-      const selection = this.#selectItem({ value: found.value, label: found.label }, { materialize: false });
+      const selection = this.#selectItem({ value: found.value, label: found.label }, {
+        materialize: false,
+        retirePendingLoad: true
+      });
       return selection !== false && selection.committed;
     }
     remove(valueOrOption) {

@@ -162,6 +162,168 @@ test.describe("Projection ownership", () => {
     });
   });
 
+  test("single selection supersedes a pending remote search", async ({ page }) => {
+    const state = await page.evaluate(async () => {
+      const form = document.createElement("form");
+      form.innerHTML = `<select name="remote">
+        <option value="">Choose</option>
+        <option value="local1">Local One</option>
+        <option value="local2">Local Two</option>
+      </select>`;
+      document.body.append(form);
+      const select = form.querySelector("select");
+      let releaseLoad;
+      let loads = 0;
+      select.addEventListener("combobox:load", () => loads++);
+      const combo = new Combobox(select, {
+        debounce: 0,
+        load: () =>
+          new Promise((resolve) => {
+            releaseLoad = () => resolve([{ value: "stale", label: "Stale remote" }]);
+          }),
+      });
+
+      const pendingSearch = combo.search("remote", { show: false, reason: "api" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      combo.select("local1");
+      const atSelection = {
+        loading: combo.loading,
+        rows: combo.filteredItems.map((item) => item.value),
+      };
+      releaseLoad();
+      await pendingSearch;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const result = {
+        atSelection,
+        loading: combo.loading,
+        loads,
+        results: combo.results?.map((item) => item.value) ?? null,
+        rows: combo.filteredItems.map((item) => item.value),
+        value: select.value,
+      };
+      combo.dispose();
+      form.remove();
+      return result;
+    });
+
+    expect(state).toEqual({
+      atSelection: { loading: false, rows: ["local1", "local2"] },
+      loading: false,
+      loads: 0,
+      results: null,
+      rows: ["local1", "local2"],
+      value: "local1",
+    });
+  });
+
+  test("single selection supersedes a debounced remote search before it starts", async ({ page }) => {
+    const state = await page.evaluate(async () => {
+      const form = document.createElement("form");
+      form.innerHTML = `<select name="remote">
+        <option value="">Choose</option>
+        <option value="local1">Local One</option>
+        <option value="local2">Local Two</option>
+      </select>`;
+      document.body.append(form);
+      const select = form.querySelector("select");
+      let loadCalls = 0;
+      const combo = new Combobox(select, {
+        debounce: 30,
+        load: () => {
+          loadCalls++;
+          return Promise.resolve([{ value: "stale", label: "Stale remote" }]);
+        },
+      });
+
+      const pendingSearch = combo.search("remote", { show: false, reason: "input" });
+      combo.select("local1");
+      await pendingSearch;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const result = {
+        loadCalls,
+        loading: combo.loading,
+        results: combo.results?.map((item) => item.value) ?? null,
+        rows: combo.filteredItems.map((item) => item.value),
+        value: select.value,
+      };
+      combo.dispose();
+      form.remove();
+      return result;
+    });
+
+    expect(state).toEqual({
+      loadCalls: 0,
+      loading: false,
+      results: null,
+      rows: ["local1", "local2"],
+      value: "local1",
+    });
+  });
+
+  test("single selection supersedes a pending remote page", async ({ page }) => {
+    const state = await page.evaluate(async () => {
+      const form = document.createElement("form");
+      form.innerHTML = `<select name="remote">
+        <option value="">Choose</option>
+        <option value="local1">Local One</option>
+        <option value="local2">Local Two</option>
+      </select>`;
+      document.body.append(form);
+      const select = form.querySelector("select");
+      let releasePage;
+      let loads = 0;
+      select.addEventListener("combobox:load", () => loads++);
+      const combo = new Combobox(select, {
+        debounce: 0,
+        load: (_query, { cursor }) => {
+          if (cursor) {
+            return new Promise((resolve) => {
+              releasePage = () =>
+                resolve({ items: [{ value: "stale-page", label: "Stale page" }], cursor: "obsolete" });
+            });
+          }
+          return Promise.resolve({
+            items: [{ value: "remote-first", label: "Remote first" }],
+            cursor: "next",
+          });
+        },
+      });
+
+      await combo.search("remote", { show: false, reason: "api" });
+      const pendingPage = combo.loadMore();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      combo.select("local1");
+      const atSelection = {
+        cursor: combo.nextCursor,
+        loading: combo.loading,
+        rows: combo.filteredItems.map((item) => item.value),
+      };
+      releasePage();
+      const pageApplied = await pendingPage;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const result = {
+        atSelection,
+        loads,
+        pageApplied,
+        results: combo.results?.map((item) => item.value) ?? null,
+        rows: combo.filteredItems.map((item) => item.value),
+        value: select.value,
+      };
+      combo.dispose();
+      form.remove();
+      return result;
+    });
+
+    expect(state).toEqual({
+      atSelection: { cursor: null, loading: false, rows: ["remote-first"] },
+      loads: 1,
+      pageApplied: false,
+      results: ["remote-first"],
+      rows: ["remote-first"],
+      value: "local1",
+    });
+  });
+
   test("synchronous blur creation projects and finalizes once", async ({ page }) => {
     const state = await page.evaluate(async () => {
       const select = document.createElement("select");

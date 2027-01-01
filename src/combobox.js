@@ -1786,7 +1786,10 @@ export class Combobox {
    */
   #activateItem(item) {
     if (this.#toggleSelected(item)) return;
-    this.#selectItem(item, { keepQuery: this.isMultiple && this.options.toggleSelected });
+    this.#selectItem(item, {
+      keepQuery: this.isMultiple && this.options.toggleSelected,
+      retirePendingLoad: true,
+    });
   }
 
   /**
@@ -2795,7 +2798,7 @@ export class Combobox {
 
   /**
    * @param {import("./helpers.js").ComboboxItem} item
-   * @param {{ materialize?: boolean, keepQuery?: boolean, finalize?: () => void, leaving?: boolean, closeEpoch?: number }} [options] `keepQuery`
+   * @param {{ materialize?: boolean, keepQuery?: boolean, finalize?: () => void, leaving?: boolean, closeEpoch?: number, retirePendingLoad?: boolean }} [options] `keepQuery`
    *   is an intent argument for toggleSelected row activation (Enter/click/Tab
    *   on a visible row): the filter text is kept and the new state is
    *   reflected with refresh() instead of a new search. Never an instance
@@ -2811,6 +2814,7 @@ export class Combobox {
       finalize = undefined,
       leaving = false,
       closeEpoch = undefined,
+      retirePendingLoad = false,
     } = {},
   ) {
     if (item.disabled) return false;
@@ -2847,7 +2851,13 @@ export class Combobox {
       return false;
     }
 
-    return this.#commitItemSelection(option, item, { keepQuery, finalize, leaving, closeEpoch });
+    return this.#commitItemSelection(option, item, {
+      keepQuery,
+      finalize,
+      leaving,
+      closeEpoch,
+      retirePendingLoad,
+    });
   }
 
   /**
@@ -2907,13 +2917,19 @@ export class Combobox {
    * @param {import("./helpers.js").ComboboxItem} item
    * @param {HTMLOptionElement | null} option Exact option to select, or null
    *   to materialize one after the gate (select-backed only)
-   * @param {{ keepQuery?: boolean, finalize?: () => void, leaving?: boolean, closeEpoch?: number }} [options]
+   * @param {{ keepQuery?: boolean, finalize?: () => void, leaving?: boolean, closeEpoch?: number, retirePendingLoad?: boolean }} [options]
    * @returns {SelectionCommit}
    */
   #commitItemSelection(
     option,
     item,
-    { keepQuery = false, finalize = undefined, leaving = false, closeEpoch = undefined } = {},
+    {
+      keepQuery = false,
+      finalize = undefined,
+      leaving = false,
+      closeEpoch = undefined,
+      retirePendingLoad = false,
+    } = {},
   ) {
     if (this.isSelect && option) item = { ...item, option, selected: true };
     // Commit preconditions are evaluated before the synchronous gate. A
@@ -2997,7 +3013,7 @@ export class Combobox {
             }
             finalize?.();
           },
-          { deferFilter: localSelectFilter },
+          { deferFilter: localSelectFilter, retirePendingLoad },
         );
       } else {
         // Select the exact option rather than assigning source.value, so a
@@ -3005,17 +3021,23 @@ export class Combobox {
         selectOption.selected = true;
         this.#selectionOrder = [selectOption];
         this.#inputEl().value = item.label;
-        commitEpoch = this.#commit(() => {
-          if (this.#closeOnSelect()) this.hide();
-          finalize?.();
-        });
+        commitEpoch = this.#commit(
+          () => {
+            if (this.#closeOnSelect()) this.hide();
+            finalize?.();
+          },
+          { retirePendingLoad },
+        );
       }
     } else {
       this.source.value = item.value;
-      commitEpoch = this.#commit(() => {
-        this.hide();
-        finalize?.();
-      });
+      commitEpoch = this.#commit(
+        () => {
+          this.hide();
+          finalize?.();
+        },
+        { retirePendingLoad },
+      );
     }
 
     // Native input/change handlers run before combobox:select and may dispose
@@ -3108,7 +3130,12 @@ export class Combobox {
         if (!token && !this.#canCreate(term, input)) return null;
         // #selectItem owns the full UI for a fresh selection and reports the
         // authority its commit produced.
-        const selection = this.#selectItem(existing, { keepQuery: token, finalize, leaving, closeEpoch });
+        const selection = this.#selectItem(existing, {
+          keepQuery: token,
+          finalize,
+          leaving,
+          closeEpoch,
+        });
         if (selection === false || !selection.committed) return null;
         return {
           kind: "selected",
@@ -3702,13 +3729,24 @@ export class Combobox {
    * @param {() => void} [finalize] Operation-specific picker/query work. It
    *   runs after the value projection and before the native notifications, so
    *   nothing belonging to the mutation is still pending when listeners run.
-   * @param {{ deferFilter?: boolean }} [options] True when the finalizer owns
-   *   the single result-list projection for this commit.
+   * @param {{ deferFilter?: boolean, retirePendingLoad?: boolean }} [options]
+   *   `deferFilter` is true when the finalizer owns the single result-list
+   *   projection for this commit. `retirePendingLoad` marks a direct selection
+   *   as newer than a remote response still in flight.
    * @returns {number} The commit epoch produced by this native mutation.
    */
-  #commit(finalize = undefined, { deferFilter = false } = {}) {
+  #commit(finalize = undefined, { deferFilter = false, retirePendingLoad = false } = {}) {
     this.source.removeAttribute("aria-invalid");
     this.#inputEl()?.removeAttribute("aria-invalid");
+    // A direct selection is newer than a remote response still in flight,
+    // including one waiting for its debounce. Creation deliberately stays
+    // independent of that load; removal and clearing do not opt in here.
+    const session = this.#resultSession;
+    const pendingRemote = session?.controller && (session.loading || (!session.items && !session.error));
+    if (retirePendingLoad && pendingRemote) {
+      ++this.#searchEpoch;
+      this.#deactivateRemoteMetadata();
+    }
     // The generated UI is a projection of the native commit, not an independent
     // value copy. Bring it up to date before any value notification observers
     // run; interaction-specific opening/closing remains the caller's job.
@@ -3788,7 +3826,7 @@ export class Combobox {
       // An exact <option> passed to select() keeps its identity, so a
       // duplicate value is never resolved back to the first occurrence.
       if (itemOrValue instanceof HTMLOptionElement) item.option = itemOrValue;
-      const selection = this.#selectItem(item, { materialize: true });
+      const selection = this.#selectItem(item, { materialize: true, retirePendingLoad: true });
       return selection !== false && selection.committed;
     }
 
@@ -3801,7 +3839,13 @@ export class Combobox {
       this.#sourceItems().find((candidate) => candidate.value === value);
     const found = foundRaw ? /** @type {import("./helpers.js").ComboboxItem} */ (foundRaw) : null;
     if (!found) return false;
-    const selection = this.#selectItem({ value: found.value, label: found.label }, { materialize: false });
+    const selection = this.#selectItem(
+      { value: found.value, label: found.label },
+      {
+        materialize: false,
+        retirePendingLoad: true,
+      },
+    );
     return selection !== false && selection.committed;
   }
 

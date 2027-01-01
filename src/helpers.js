@@ -291,7 +291,8 @@ export function reconcileSelected(values, order) {
 }
 
 /**
- * Move `identity` within `list` to `index` (clamped to valid bounds). Returns
+ * Move `identity` within `list` to `index` (truncated to an integer, then
+ * clamped to valid bounds). Returns
  * `{ order, from, to }` when a real move happens (a fresh array, the input is
  * never mutated), or `null` when the identity is unknown, the index is not a
  * finite number, or the identity is already at the target position. `from`/`to` are the pre-move positions.
@@ -311,10 +312,13 @@ export function moveValueInOrder(list, identity, index) {
   if (from < 0) return null;
   const target = Number(index);
   // A non-numeric index (NaN, Infinity) is not a position: `splice(NaN)` would
-  // silently move to the head. Negative and out-of-range finite indexes stay
-  // clamped, which is the documented behavior.
+  // silently move to the head. Fractional finite indexes are positions only
+  // after integer conversion: without truncating here, splice() would move to
+  // the truncated position while `to` reported the untruncated fraction (and a
+  // fraction collapsing to the current position would fake a move). Negative
+  // and out-of-range finite indexes stay clamped, as documented.
   if (!Number.isFinite(target)) return null;
-  const to = Math.max(0, Math.min(target, order.length - 1));
+  const to = Math.max(0, Math.min(Math.trunc(target), order.length - 1));
   if (from === to) return null;
   order.splice(to, 0, ...order.splice(from, 1));
   return { order, from, to };

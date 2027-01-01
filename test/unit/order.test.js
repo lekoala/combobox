@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import * as fc from "fast-check";
 import { moveValueInOrder, reconcileSelected } from "../../src/helpers.js";
 
 test("reconcileSelected merges remembered order with native selected values", () => {
@@ -55,4 +56,73 @@ test("moveValueInOrder rejects a non-finite index instead of moving to the head"
   expect(moveValueInOrder(["a", "b", "c"], "c", Number("x"))).toBeNull();
   expect(moveValueInOrder(["a", "b", "c"], "c", Number.POSITIVE_INFINITY)).toBeNull();
   expect(moveValueInOrder(["a", "b", "c"], "c", Number.NEGATIVE_INFINITY)).toBeNull();
+});
+
+test("moveValueInOrder truncates a fractional target before clamping or detecting a no-op", () => {
+  // Array positions are integers. A fractional input that truncates to the
+  // current position is a no-op, not a move to a fractional position.
+  expect(moveValueInOrder([" ", "!"], " ", 5e-324)).toBeNull();
+  expect(moveValueInOrder(["a", "b", "c"], "c", 1.5)).toEqual({
+    order: ["a", "c", "b"],
+    from: 2,
+    to: 1,
+  });
+});
+
+test("reconcileSelected preserves selection membership and relative orders", async () => {
+  const alphabet = ["a", "b", "c", "d", "e", "f", "g", "h"];
+  const values = fc.uniqueArray(fc.constantFrom(...alphabet), { maxLength: alphabet.length });
+  const order = fc.array(fc.constantFrom(...alphabet), { maxLength: 14 });
+
+  await fc.assert(
+    fc.property(values, order, (selected, remembered) => {
+      const selectedBefore = [...selected];
+      const rememberedBefore = [...remembered];
+      const selectedSet = new Set(selected);
+      const seen = new Set();
+      const rememberedSelection = [];
+      for (const value of remembered) {
+        if (!selectedSet.has(value) || seen.has(value)) continue;
+        seen.add(value);
+        rememberedSelection.push(value);
+      }
+      const unknownSelection = selected.filter((value) => !seen.has(value));
+
+      expect(reconcileSelected(selected, remembered)).toEqual([...rememberedSelection, ...unknownSelection]);
+      expect(selected).toEqual(selectedBefore);
+      expect(remembered).toEqual(rememberedBefore);
+    }),
+    { numRuns: 500 },
+  );
+});
+
+test("moveValueInOrder keeps array positions integral across generated inputs", async () => {
+  const alphabet = ["a", "b", "c", "d", "e", "f", "g", "h"];
+  const list = fc.uniqueArray(fc.constantFrom(...alphabet), { minLength: 1, maxLength: alphabet.length });
+  const target = fc.oneof(
+    fc.integer({ min: -12, max: 20 }),
+    fc.double({ min: -12, max: 20, noNaN: true }),
+    fc.constantFrom(Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY),
+  );
+
+  await fc.assert(
+    fc.property(list, fc.nat(8), target, (values, pick, index) => {
+      const identity = pick < values.length ? values[pick] : "missing";
+      const before = [...values];
+      const order = [...values];
+      const from = order.indexOf(identity);
+      let expected = null;
+      if (from >= 0 && Number.isFinite(Number(index))) {
+        const to = Math.max(0, Math.min(Math.trunc(Number(index)), order.length - 1));
+        if (from !== to) {
+          order.splice(to, 0, ...order.splice(from, 1));
+          expected = { order, from, to };
+        }
+      }
+
+      expect(moveValueInOrder(values, identity, index)).toEqual(expected);
+      expect(values).toEqual(before);
+    }),
+    { numRuns: 500 },
+  );
 });

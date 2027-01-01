@@ -582,7 +582,7 @@ results (including a local query below the loading threshold or `sync()`)
 invalidates the previous cursor. Pending searches and pages cannot restore
 results or render after `dispose()`.
 
-Remote/transient results never rewrite the native catalogue. Selecting a remote result materializes **that one** native option (`addOption`); unpublished results are dropped by `clearResults()`, a below-threshold local query, or `sync()`.
+Remote/transient results never rewrite the native catalogue. Selecting a remote result materializes **that one** native option (`addOption`); unpublished results are dropped by `clearResults()`, a below-threshold local query, or `sync()`. `select()` and picker row activation retire a remote response still in flight: late first rows neither render nor emit `combobox:load` after the selection changed, and a late page cannot extend or emit for the retired result session.
 
 A failed `load` (non-abort rejection) shows the same `.cb-empty` family as loading with a `cb-error` modifier (text from `messages.loadError`, overridable via `render.error(query, { error, combobox })`), keeps the selection intact, and emits `combobox:loaderror`. The error belongs to the result session that produced it: it is cleared by the next `load()` that runs, by application-owned `setResults()`, or by a local query that clears the result store. There is deliberately no built-in retry affordance — retry/pagination is application-owned. Returns are `[item…]` or `{ items, cursor }`; `cursor` is stored with that same session, exposed as `combobox.nextCursor` and fed back into `load(query, { cursor })` by `loadMore()`, which appends results and never bypasses `maxOptions`.
 
@@ -892,7 +892,9 @@ combo.move(option, 2); // exact option identity
 No built-in drag/drop. Applications may wire any UI to `move()`.
 
 `move()` works on the same reconciled order `getSelectedValues()` reports, and
-returns `false` for an option that is not selected in this select. The native
+returns `false` for an option that is not selected in this select. The target
+index is truncated to an integer, then clamped to the selection bounds; a
+fractional target collapsing to the current position is a no-op. The native
 fallback has no ordering model: `move()` returns `false` and
 `getSelectedValues()` reports native order, exactly what the form submits.
 
