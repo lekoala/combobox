@@ -10,6 +10,8 @@ The changelog highlights user-facing changes rather than listing every build, de
 
 - `move()` now truncates fractional target indexes before clamping them, so reorder events report real integer positions and fractional no-ops emit nothing.
 - `select()` and picker row activation that replace or clear the query while a remote search is still pending now retire that search; its late response or page no longer replaces the committed state or emits `combobox:load`. In `toggleSelected` mode, an activation that keeps the query leaves a pending response or page for that same query alive.
+- A reopened picker is no longer measured under the height limit of its previous opening, which could keep it squeezed below its control while there was room above.
+- Updated `@lekoala/floating` to `^0.3.2`: a size change right after opening is no longer missed, and a control under a CSS `scale()` no longer flips the picker for a rounding error.
 
 ## [0.10.0] - 2026-12-26
 

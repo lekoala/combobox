@@ -118,6 +118,8 @@ export class Picker {
     }
     this.#space = space === "document" ? "document" : "viewport";
     this.#popover.style.position = this.#space === "document" ? "absolute" : "fixed";
+    // Or the picker would be measured under the limit of its previous opening.
+    this.#popover.style.removeProperty("--available-height");
     this.position();
     this.start();
   }

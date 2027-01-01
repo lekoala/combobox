@@ -63,6 +63,39 @@ test("the picker flips above when the viewport lacks block-end space", async ({ 
   expect(state.flipped).toBe(true);
 });
 
+test("a reopened picker is not squeezed by the room of its previous opening", async ({ page }) => {
+  const open = (top) =>
+    page.evaluate(async (top) => {
+      let host = document.getElementById("reopened");
+      if (!host) {
+        host = document.createElement("div");
+        host.id = "reopened";
+        host.innerHTML = `<select>${Array.from({ length: 40 }, (_, i) => `<option>Option ${i}</option>`).join("")}</select>`;
+        document.body.append(host);
+      }
+      host.style.cssText = `position:fixed; left:20px; top:${top}px; width:300px`;
+      const combo = Combobox.getOrCreateInstance(host.querySelector("select"));
+      combo.show();
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const { height } = combo.popover.getBoundingClientRect();
+      const { placement } = combo.popover.dataset;
+      combo.hide();
+      return { height, placement };
+    }, top);
+
+  // A short viewport leaves little room below, and none above.
+  await page.setViewportSize({ width: 900, height: 200 });
+  const cramped = await open(10);
+  expect(cramped.placement).toBe("bottom-start");
+  expect(cramped.height).toBeLessThan(160);
+
+  // More room below than the previous opening, but the whole picker only fits above.
+  await page.setViewportSize({ width: 900, height: 720 });
+  const reopened = await open(480);
+  expect(reopened.placement).toBe("top-start");
+  expect(reopened.height).toBeGreaterThan(300);
+});
+
 test("pickers inside an input group, a floating label and a table cell stay on-screen and interactive", async ({
   page,
 }) => {
