@@ -1786,9 +1786,13 @@ export class Combobox {
    */
   #activateItem(item) {
     if (this.#toggleSelected(item)) return;
+    const keepQuery = this.isMultiple && this.options.toggleSelected;
     this.#selectItem(item, {
-      keepQuery: this.isMultiple && this.options.toggleSelected,
-      retirePendingLoad: true,
+      keepQuery,
+      // A state change at constant query still needs that query's pending
+      // remote response; only an activation that replaces/clears the query
+      // makes the response stale by itself.
+      retirePendingLoad: !keepQuery,
     });
   }
 

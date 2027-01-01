@@ -582,7 +582,7 @@ results (including a local query below the loading threshold or `sync()`)
 invalidates the previous cursor. Pending searches and pages cannot restore
 results or render after `dispose()`.
 
-Remote/transient results never rewrite the native catalogue. Selecting a remote result materializes **that one** native option (`addOption`); unpublished results are dropped by `clearResults()`, a below-threshold local query, or `sync()`. `select()` and picker row activation retire a remote response still in flight: late first rows neither render nor emit `combobox:load` after the selection changed, and a late page cannot extend or emit for the retired result session.
+Remote/transient results never rewrite the native catalogue. Selecting a remote result materializes **that one** native option (`addOption`); unpublished results are dropped by `clearResults()`, a below-threshold local query, or `sync()`. `select()` and picker row activation that replaces or clears the query retire a remote response still in flight: late first rows neither render nor emit `combobox:load` after the selection changed, and a late page cannot extend or emit for the retired result session. In `toggleSelected` mode, an activation that keeps its query is a state change for that same query and leaves its pending remote response or page alive.
 
 A failed `load` (non-abort rejection) shows the same `.cb-empty` family as loading with a `cb-error` modifier (text from `messages.loadError`, overridable via `render.error(query, { error, combobox })`), keeps the selection intact, and emits `combobox:loaderror`. The error belongs to the result session that produced it: it is cleared by the next `load()` that runs, by application-owned `setResults()`, or by a local query that clears the result store. There is deliberately no built-in retry affordance — retry/pagination is application-owned. Returns are `[item…]` or `{ items, cursor }`; `cursor` is stored with that same session, exposed as `combobox.nextCursor` and fed back into `load(query, { cursor })` by `loadMore()`, which appends results and never bypasses `maxOptions`.
 
@@ -824,7 +824,9 @@ In `toggleSelected` mode, deselecting goes through the normal synchronous `remov
 path (`combobox:beforeremove`, native `input`/`change`), and
 checking an option is a state change at constant query: the filter text is kept
 and the new state is reflected with `refresh()` (no `beforefilter`/`filter`, no
-`load`). Query change → `search`; state change → `refresh`. The manipulated row
+new `load`). Query change → `search`; state change → `refresh`. Because the query
+survives unchanged, that activation also leaves a pending remote response or
+page for the same query alive. The manipulated row
 keeps the active state by exact `<option>` identity (falling back to the
 same/nearest index, then to no active row), and the list scroll is preserved.
 Programmatic `select()` never toggles; single selects and disabled rows never

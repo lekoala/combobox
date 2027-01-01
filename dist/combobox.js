@@ -1807,9 +1807,10 @@
     #activateItem(item) {
       if (this.#toggleSelected(item))
         return;
+      const keepQuery = this.isMultiple && this.options.toggleSelected;
       this.#selectItem(item, {
-        keepQuery: this.isMultiple && this.options.toggleSelected,
-        retirePendingLoad: true
+        keepQuery,
+        retirePendingLoad: !keepQuery
       });
     }
     #claimTokenCommit(event) {

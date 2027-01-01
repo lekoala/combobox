@@ -65,7 +65,9 @@ test("rankByScore keeps generated ties stable and ordering descending", async ()
       });
 
       expect(seenIndexes).toEqual(scores.map((_, index) => index));
-      expect(actual).toHaveLength(scores.filter((score) => score !== false && score !== null).length);
+      const eligible = items.filter((_, index) => scores[index] !== false && scores[index] !== null);
+      expect(actual).toHaveLength(eligible.length);
+      expect([...actual].sort()).toEqual([...eligible].sort());
       for (let index = 1; index < actual.length; index++) {
         const previousPosition = positions.get(actual[index - 1]);
         const currentPosition = positions.get(actual[index]);
