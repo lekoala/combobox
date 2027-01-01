@@ -6,6 +6,8 @@ The changelog highlights user-facing changes rather than listing every build, de
 
 ## [Unreleased]
 
+## [0.10.1] - 2027-01-01
+
 ### Fixed
 
 - `move()` now truncates fractional target indexes before clamping them, so reorder events report real integer positions and fractional no-ops emit nothing.
@@ -295,7 +297,8 @@ The changelog highlights user-facing changes rather than listing every build, de
 - Native form values, validation, `input`/`change`, reset and progressive fallback, without a separate JavaScript form model.
 - ESM and classic browser builds, styling hooks, documentation, demos and browser tests.
 
-[Unreleased]: https://github.com/lekoala/combobox/compare/0.10.0...master
+[Unreleased]: https://github.com/lekoala/combobox/compare/0.10.1...master
+[0.10.1]: https://github.com/lekoala/combobox/compare/0.10.0...0.10.1
 [0.10.0]: https://github.com/lekoala/combobox/compare/0.9.0...0.10.0
 [0.9.0]: https://github.com/lekoala/combobox/compare/0.8.3...0.9.0
 [0.8.3]: https://github.com/lekoala/combobox/compare/0.8.2...0.8.3
