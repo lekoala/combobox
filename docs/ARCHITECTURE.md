@@ -175,7 +175,9 @@ Enhanced:
 - explicit sibling filter input is reused when supplied, otherwise generated;
 - filter input has no `name`;
 - a visual control wrapper is generated;
-- listbox popover is appended to document top layer;
+- listbox popover is inserted immediately after the visual control (or after
+  the input itself for input+datalist), then promoted to the document top layer
+  by the Popover API without leaving that DOM context;
 - selected values update the native select.
 
 For multiple select, chips are projections of selected native options.
@@ -304,6 +306,14 @@ Why manual instead of auto:
 - deterministic outside-click + Escape handling is small;
 - top-layer behavior remains native.
 
+The popover is a sibling after the generated control, or after the input
+itself for input+datalist. Top-layer rendering is what escapes clipping;
+reparenting to `<body>` is not. Staying in the widget subtree keeps theme
+islands, custom properties, directionality, inherited typography and modal
+`<dialog>` interaction attached to their DOM context. Control-specific
+typography is copied onto the popover at each opening only for the properties
+that differ from its inherited style, so inherited typography remains live.
+
 `@lekoala/floating` owns geometry:
 
 - anchor = whole visual control (important for multi/chips);
@@ -318,7 +328,9 @@ the picker.
 
 Picker rows activate on click. The listbox cancels the default focus change
 on `mousedown` so the filter keeps focus and WebKit can finish synthesizing
-a click from a tap.
+a click from a tap. The row `click` default is cancelled too: a popover inside
+a wrapping `<label>` must not let label activation refocus the input after the
+selection has closed.
 
 ### Coordinate space
 

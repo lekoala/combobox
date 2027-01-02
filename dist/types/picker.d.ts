@@ -9,17 +9,15 @@ export declare class Picker {
     /**
      * @param {Object} options
      * @param {HTMLElement} options.anchor The floating reference
-     * @param {HTMLInputElement} options.input The interaction input (typography and popover source)
      * @param {boolean} options.isMultiple
      * @param {number} options.id Instance id used for the listbox id
-     * @param {Element} options.source Source element, used to stay inside an ancestor <dialog>
+     * @param {HTMLElement} options.mountAfter Control or interaction input after which the popover is inserted
      */
-    constructor({ anchor, input, isMultiple, id, source }: {
+    constructor({ anchor, isMultiple, id, mountAfter }: {
         anchor: HTMLElement;
-        input: HTMLInputElement;
         isMultiple: boolean;
         id: number;
-        source: Element;
+        mountAfter: HTMLElement;
     });
     /** @returns {HTMLElement} */
     get popover(): HTMLElement;

@@ -267,6 +267,7 @@ test("the popover width follows the custom anchor under the default space", asyn
       open: combo.isOpen(),
       position: combo.popover.style.position,
       popoverWidth: combo.popover.getBoundingClientRect().width,
+      popoverAfterControl: combo.popover.previousElementSibling === combo.control,
       shellWidth,
       // The padded shell is wider than the control it contains.
       shellWider: shellWidth - controlWidth > 40,
@@ -276,5 +277,6 @@ test("the popover width follows the custom anchor under the default space", asyn
   expect(state.shellWider).toBe(true);
   expect(state.open).toBe(true);
   expect(state.position).toBe("fixed");
+  expect(state.popoverAfterControl).toBe(true);
   expect(Math.abs(state.popoverWidth - state.shellWidth)).toBeLessThan(3);
 });

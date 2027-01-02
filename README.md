@@ -465,7 +465,7 @@ Actual full runtime   ┐
 Combobox enhanced     ┘
 ```
 
-The automated browser matrix uses Playwright engines. See [Safari testing](docs/TESTING.md#safari-testing) for device coverage and the open VoiceOver risk for listboxes mounted outside the combobox subtree.
+The automated browser matrix uses Playwright engines. See [Safari testing](docs/TESTING.md#safari-testing) for device coverage; the picker remains inside the widget subtree, but VoiceOver behavior of a top-layer listbox still needs device testing.
 
 On iOS, `coordinateSpace: "document"` can keep the picker aligned with a control in normal page flow during touch scrolling or scroll triggered by the software keyboard. Use the default `"viewport"` for fixed or sticky anchors.
 
@@ -473,7 +473,7 @@ On iOS, `coordinateSpace: "document"` can keep the picker aligned with a control
 
 The component ships with a small default stylesheet and is designed to be easy to theme with CSS custom properties.
 
-The picker copies the interaction input's computed typography at initialization, including font stretch, OpenType features, variable font settings, line height and letter spacing.
+The picker stays in the widget's DOM subtree, so theme islands, custom properties, direction and inherited typography apply to it naturally. Only control-specific typography that differs from that inherited style is copied onto the picker when it opens, including font stretch, OpenType features, variable font settings, line height and letter spacing.
 
 Defaults are neutral and deterministic: the border, muted and hover colors are derived from `--cb-color`/`--cb-bg`, `--cb-focus-color` is the single interaction accent (`#2563eb`), and the active option is a neutral navigation cursor while the selected option keeps a soft accent plus its check mark.
 

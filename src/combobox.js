@@ -797,10 +797,9 @@ export class Combobox {
 
         this.#picker = new Picker({
           anchor: this.anchor,
-          input: this.#inputEl(),
           isMultiple: this.isMultiple,
           id: this.id,
-          source: this.source,
+          mountAfter: view.control || view.input,
         });
         this.#inputEl().setAttribute("role", "combobox");
         this.#inputEl().setAttribute("aria-autocomplete", "list");
@@ -1764,9 +1763,12 @@ export class Combobox {
       return;
     }
     if (event.type === "click") {
-      if (this.#isLocked()) return;
       const option = target.closest(".cb-option");
       if (!option) return;
+      // A row has no default click behavior of its own; cancelling it prevents
+      // a wrapping <label> ancestor from activating the input after selection.
+      event.preventDefault();
+      if (this.#isLocked()) return;
       if (option.classList.contains("cb-create")) {
         const query = this.#inputEl().value.trim();
         if (query && this.#mayConsume(query)) {

@@ -6,6 +6,12 @@ The changelog highlights user-facing changes rather than listing every build, de
 
 ## [Unreleased]
 
+### Fixed
+
+- The picker popover now stays in the widget's DOM subtree instead of being reparented to `<body>` or the nearest `<dialog>`: local theme islands, custom properties, RTL direction and inherited typography apply naturally, while the Popover API still supplies top-layer rendering and modal-dialog interaction.
+- Control-specific typography is refreshed at each opening rather than frozen at initialization.
+- Option clicks cancel wrapping-label activation so selection cannot reopen the picker by refocusing its input.
+
 ## [0.10.1] - 2027-01-01
 
 ### Fixed

@@ -280,7 +280,7 @@ illustrations, the coverage matrix in `TESTING.md` is the proof.
 | clear API / external control | covered | `clear()` |
 | `fullWidth`/`fixed`/`dropdownParent` | intentionally dropped | Popover top layer + `@lekoala/floating` |
 | fuzzy | covered | native `match: "fuzzy"` subsequence matching |
-| Bootstrap modal / positioning hacks | intentionally dropped | we anchor inside the modal via the `<dialog>` parent instead |
+| Bootstrap modal / positioning hacks | intentionally dropped | the picker stays in the widget subtree inside the modal while the Popover API supplies top-layer rendering |
 
 ## Select2 integration hacks that should disappear
 

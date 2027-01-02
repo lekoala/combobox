@@ -56,6 +56,20 @@ test.describe("label/description accessibility transfer", () => {
     expect(state.wrapHasId).toBe("wrapped-wrap");
   });
 
+  test("option clicks inside a wrapping label do not retrigger label activation", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
+
+    await init(page, "wrapped");
+    const input = page.locator(control("wrapped"));
+    await input.click();
+    await expect(page.locator(".cb-popover:visible")).toHaveCount(1);
+    await page.locator(".cb-popover:visible .cb-option", { hasText: "Wizard" }).click();
+
+    await expect(page.locator(".cb-popover:visible")).toHaveCount(0);
+    await expect(page.locator("#wrapped")).toHaveValue("w1");
+    await expect(input).toBeFocused();
+  });
+
   test("aria-label is used as fallback when there is no label association", async ({ page }) => {
     test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
 

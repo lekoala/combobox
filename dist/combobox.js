@@ -562,7 +562,7 @@
     #anchor;
     #stopAutoUpdate = null;
     #space = "viewport";
-    constructor({ anchor, input, isMultiple, id, source }) {
+    constructor({ anchor, isMultiple, id, mountAfter }) {
       const popover = document.createElement("div");
       popover.className = "cb-popover";
       popover.popover = "manual";
@@ -577,12 +577,7 @@
       status.setAttribute("role", "status");
       status.setAttribute("aria-live", "polite");
       popover.append(listbox, status);
-      const dialog = source.closest("dialog");
-      (dialog || document.body).append(popover);
-      const typography = getComputedStyle(input);
-      for (const property of TYPOGRAPHY) {
-        popover.style.setProperty(property, typography.getPropertyValue(property));
-      }
+      mountAfter.after(popover);
       this.#popover = popover;
       this.#listbox = listbox;
       this.#status = status;
@@ -600,7 +595,21 @@
     get isOpen() {
       return this.#popover.matches(":popover-open");
     }
+    #syncTypography(input) {
+      for (const property of TYPOGRAPHY) {
+        this.#popover.style.removeProperty(property);
+      }
+      const controlStyle = getComputedStyle(input);
+      const popoverStyle = getComputedStyle(this.#popover);
+      for (const property of TYPOGRAPHY) {
+        const value = controlStyle.getPropertyValue(property);
+        if (value !== popoverStyle.getPropertyValue(property)) {
+          this.#popover.style.setProperty(property, value);
+        }
+      }
+    }
     open(space, input) {
+      this.#syncTypography(input);
       try {
         this.#popover.showPopover({ source: input });
       } catch {
@@ -1235,10 +1244,9 @@
           this.anchor = requestedAnchor instanceof HTMLElement ? requestedAnchor : view.control || view.input;
           this.#picker = new Picker({
             anchor: this.anchor,
-            input: this.#inputEl(),
             isMultiple: this.isMultiple,
             id: this.id,
-            source: this.source
+            mountAfter: view.control || view.input
           });
           this.#inputEl().setAttribute("role", "combobox");
           this.#inputEl().setAttribute("aria-autocomplete", "list");
@@ -1795,10 +1803,11 @@
         return;
       }
       if (event.type === "click") {
-        if (this.#isLocked())
-          return;
         const option = target.closest(".cb-option");
         if (!option)
+          return;
+        event.preventDefault();
+        if (this.#isLocked())
           return;
         if (option.classList.contains("cb-create")) {
           const query = this.#inputEl().value.trim();
