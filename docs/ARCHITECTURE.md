@@ -178,6 +178,11 @@ Enhanced:
 - listbox popover is inserted immediately after the visual control (or after
   the input itself for input+datalist), then promoted to the document top layer
   by the Popover API without leaving that DOM context;
+- explicit labels are referenced directly by the filter input. A wrapping
+  label's author-owned text is instead projected into a hidden generated copy:
+  once the generated control and picker live inside that label, referencing the
+  label itself would put the input value and picker contents in the accessible
+  name. The copy is recomputed by `refresh()`;
 - selected values update the native select.
 
 For multiple select, chips are projections of selected native options.
@@ -330,7 +335,9 @@ Picker rows activate on click. The listbox cancels the default focus change
 on `mousedown` so the filter keeps focus and WebKit can finish synthesizing
 a click from a tap. The row `click` default is cancelled too: a popover inside
 a wrapping `<label>` must not let label activation refocus the input after the
-selection has closed.
+selection has closed. Enhanced label focus forwarding likewise ignores clicks
+whose composed path passed through the popover; the path remains reliable even
+when selection removes the clicked row before the event reaches the label.
 
 ### Coordinate space
 

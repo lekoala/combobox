@@ -73,7 +73,7 @@ test("control-specific typography is refreshed at each opening", async ({ page }
   expect(second).toEqual({ computed: "16px", copied: "" });
 });
 
-test("an input combobox popover stays after its input, follows local direction and ignores wrapping-label activation", async ({
+test("an input combobox popover inherits its wrapping label context and avoids label activation", async ({
   page,
 }) => {
   test.skip(!(await modernSupported(page)), MODERN);
@@ -81,6 +81,8 @@ test("an input combobox popover stays after its input, follows local direction a
   const state = await page.evaluate(async () => {
     const context = document.getElementById("rtl-context");
     const input = document.getElementById("rtl-input");
+    const label = input.closest("label");
+    label.style.setProperty("--cb-picker-bg", "rgb(12, 34, 56)");
     const combo = new Combobox(input);
     window.rtlCombo = combo;
     await combo.search("", { show: true });
@@ -93,6 +95,8 @@ test("an input combobox popover stays after its input, follows local direction a
       after: getComputedStyle(combo.popover).direction,
       inContext: context.contains(combo.popover),
       inputSibling: combo.popover.previousElementSibling === input,
+      inWrappingLabel: label.contains(combo.popover),
+      background: getComputedStyle(combo.popover).backgroundColor,
       open: combo.isOpen(),
     };
   });
@@ -100,6 +104,8 @@ test("an input combobox popover stays after its input, follows local direction a
   expect(state.open).toBe(true);
   expect(state.inContext).toBe(true);
   expect(state.inputSibling).toBe(true);
+  expect(state.inWrappingLabel).toBe(true);
+  expect(state.background).toBe("rgb(12, 34, 56)");
   expect(state.before).toBe("rtl");
   expect(state.after).toBe("ltr");
 

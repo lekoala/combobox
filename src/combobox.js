@@ -520,6 +520,9 @@ export class Combobox {
   /** @type {WeakSet<HTMLLabelElement>} */
   #boundLabelClicks = new WeakSet();
 
+  /** @type {HTMLSpanElement | null} */
+  #wrappedLabelCopy = null;
+
   #splitTokens = prepareTokenSplitter([]);
 
   /** @type {OriginalState} */
@@ -1115,38 +1118,88 @@ export class Combobox {
   }
 
   /**
-   * Derive the accessible name from <label> associations: explicit
-   * `label[for=source]` links plus a wrapping label. Invented ids are recorded
-   * so dispose() can strip them again.
+   * Text owned by a wrapping label, excluding the labeled control and the
+   * generated widget. This is a refresh-time projection: structural label
+   * changes are adopted through refresh(), like the rest of the label contract.
+   * @param {HTMLLabelElement} label
+   * @returns {string}
+   */
+  #wrappingLabelText(label) {
+    /** @type {string[]} */
+    const parts = [];
+    /** @param {Element} parent */
+    const visit = (parent) => {
+      for (const child of parent.childNodes) {
+        if (child === this.source || child === this.control || child === this.popover) continue;
+        if (child.nodeType === Node.TEXT_NODE) {
+          parts.push(child.nodeValue ?? "");
+          continue;
+        }
+        if (!(child instanceof Element)) continue;
+        if (child.matches("button, input, meter, progress, script, select, style, template, textarea"))
+          continue;
+        if (child instanceof HTMLElement && (child.hidden || child.getAttribute("aria-hidden") === "true"))
+          continue;
+        visit(child);
+      }
+    };
+    visit(label);
+    return parts.join(" ").replace(/\s+/g, " ").trim();
+  }
+
+  /**
+   * Derive the accessible name from <label> associations. Explicit labels are
+   * referenced directly. A wrapping label cannot be referenced as a whole once
+   * the generated control lives inside it: its input value and picker text
+   * would become part of the name. Its author-owned text is therefore copied
+   * into a hidden generated span which joins the aria-labelledby chain.
+   * Invented ids are recorded so dispose() can strip them again.
    * @param {HTMLInputElement} input
    */
   #copyLabeledNames(input) {
-    const labels = [];
+    /** @type {HTMLLabelElement[]} */
+    const explicitLabels = [];
     if (this.source.id) {
-      labels.push(...document.querySelectorAll(`label[for="${CSS.escape(this.source.id)}"]`));
+      explicitLabels.push(
+        .../** @type {NodeListOf<HTMLLabelElement>} */ (
+          document.querySelectorAll(`label[for="${CSS.escape(this.source.id)}"]`)
+        ),
+      );
     }
-    // A label wrapping the select (no `for`) still names it accessibly. Clicks
-    // are already redirected to the filter input by the focus forwarding on the
-    // hidden select; here we propagate the name itself.
     const wrapped = this.source.closest("label");
-    if (wrapped) labels.push(wrapped);
 
     const seen = new Set();
     const boundLabels = /** @type {HTMLLabelElement[]} */ (
-      labels.filter((label) => {
+      [...explicitLabels, ...(wrapped ? [wrapped] : [])].filter((label) => {
         if (seen.has(label)) return false;
         seen.add(label);
         return true;
       })
     );
 
-    const labelIds = boundLabels.map((label, index) => {
+    const labelIds = explicitLabels.map((label, index) => {
       if (!label.id) {
         label.id = `combobox-label-${this.id}-${index}`;
         this.#original.inventedLabels.push({ label, id: label.id });
       }
       return label.id;
     });
+
+    if (wrapped) {
+      const text = this.#wrappingLabelText(wrapped);
+      if (text) {
+        if (!this.#wrappedLabelCopy) {
+          this.#wrappedLabelCopy = document.createElement("span");
+          this.#wrappedLabelCopy.hidden = true;
+          this.#wrappedLabelCopy.id = `combobox-wrapped-label-${this.id}`;
+        }
+        this.#wrappedLabelCopy.textContent = text;
+        if (!this.#wrappedLabelCopy.isConnected && input.parentNode === this.control) {
+          input.after(this.#wrappedLabelCopy);
+        }
+        labelIds.push(this.#wrappedLabelCopy.id);
+      }
+    }
     if (labelIds.length) input.setAttribute("aria-labelledby", labelIds.join(" "));
 
     for (const label of boundLabels) {
@@ -1155,6 +1208,7 @@ export class Combobox {
       label.addEventListener(
         "click",
         (event) => {
+          if (this.popover && event.composedPath().includes(this.popover)) return;
           event.preventDefault();
           this.#inputEl().focus();
         },

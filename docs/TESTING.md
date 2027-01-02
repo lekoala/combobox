@@ -422,7 +422,7 @@ Prior-art security corpora cover original values, group labels, option labels/va
 - [x] picker anchors to whole control, not residual inline input width after chips (`layout.spec.js`).
 - [x] picker flips when viewport lacks block-end space (`layout.spec.js` bottom-anchored control).
 - [x] input group/floating label/table/modal/overflow containers do not clip picker (`layout.spec.js` + `popover-dialog.spec.js` for modal/overflow).
-- [x] the popover stays in the widget DOM context: dynamic theme custom properties and typography, local RTL direction, dialog theme islands, scrollable-container alignment, input/control sibling placement and selection from inside wrapping labels (`popover-context.spec.js` + `accessibility.spec.js`).
+- [x] the popover stays in the widget DOM context: dynamic theme custom properties and typography, local RTL direction, wrapping-label custom-property inheritance, stable wrapping-label accessible names, dialog theme islands, scrollable-container alignment, input/control sibling placement and selection without label reactivation (`popover-context.spec.js` + `accessibility.spec.js`).
 - [x] open pickers follow scroll/resize updates through `@lekoala/floating` (`layout.spec.js`: the picker stays attached to its reference after a page scroll).
 - [x] the main demo's in-flow pickers follow root scrolling before the next placement update and still select into the native source (`test/dist/demo.spec.js`).
 - [x] touch taps activate picker rows and remove chips in Chromium and WebKit while the filter keeps focus during multiple selection (`touch.spec.js`).
