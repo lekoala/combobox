@@ -6,6 +6,8 @@ The changelog highlights user-facing changes rather than listing every build, de
 
 ## [Unreleased]
 
+## [0.10.2] - 2027-01-02
+
 ### Fixed
 
 - The picker popover now stays in the widget's DOM subtree instead of being reparented to `<body>` or the nearest `<dialog>`: local theme islands, custom properties, RTL direction and inherited typography apply naturally, while the Popover API still supplies top-layer rendering and modal-dialog interaction.
@@ -304,7 +306,8 @@ The changelog highlights user-facing changes rather than listing every build, de
 - Native form values, validation, `input`/`change`, reset and progressive fallback, without a separate JavaScript form model.
 - ESM and classic browser builds, styling hooks, documentation, demos and browser tests.
 
-[Unreleased]: https://github.com/lekoala/combobox/compare/0.10.1...master
+[Unreleased]: https://github.com/lekoala/combobox/compare/0.10.2...master
+[0.10.2]: https://github.com/lekoala/combobox/compare/0.10.1...0.10.2
 [0.10.1]: https://github.com/lekoala/combobox/compare/0.10.0...0.10.1
 [0.10.0]: https://github.com/lekoala/combobox/compare/0.9.0...0.10.0
 [0.9.0]: https://github.com/lekoala/combobox/compare/0.8.3...0.9.0
