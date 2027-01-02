@@ -16,7 +16,8 @@ test("the picker lives inside a modal dialog, stays interactive and never become
   const state = await page.evaluate(async () => {
     const combo = Combobox.getOrCreateInstance(document.getElementById("fruit"));
     const dialog = document.getElementById("dlg");
-    const isDescendant = combo.popover.parentElement === dialog;
+    const isDescendant = dialog.contains(combo.popover);
+    const isControlSibling = combo.popover.previousElementSibling === combo.control;
     combo.input.focus();
     combo.input.value = "Banana";
     combo.input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -29,6 +30,7 @@ test("the picker lives inside a modal dialog, stays interactive and never become
     await new Promise((resolve) => setTimeout(resolve, 80));
     return {
       isDescendant,
+      isControlSibling,
       open,
       clickable: row !== null,
       selected: Array.from(document.getElementById("fruit").selectedOptions, (option) => option.value),
@@ -39,6 +41,7 @@ test("the picker lives inside a modal dialog, stays interactive and never become
   });
 
   expect(state.isDescendant).toBe(true);
+  expect(state.isControlSibling).toBe(true);
   expect(state.open).toBe(true);
   expect(state.clickable).toBe(true);
   expect(state.selected).toEqual(["2"]);

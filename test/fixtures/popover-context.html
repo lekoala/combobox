@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Popover DOM context fixtures</title>
+  <link rel="stylesheet" href="../../src/combobox.css">
+  <style>
+    body {
+      margin: 0;
+      padding: 1rem;
+      font: 16px/1.4 system-ui, sans-serif;
+    }
+
+    .theme {
+      --cb-bg: rgb(250, 242, 255);
+      --cb-picker-bg: var(--cb-bg);
+      --cb-color: rgb(48, 24, 64);
+      inline-size: 320px;
+      margin-block-end: 1rem;
+      padding: 0.75rem;
+    }
+
+    .rtl-context {
+      inline-size: 320px;
+      margin-block-end: 1rem;
+    }
+
+    .scroller {
+      inline-size: 340px;
+      block-size: 180px;
+      margin-block-end: 1rem;
+      overflow: auto;
+      border: 1px solid #ccc;
+    }
+
+    .scroll-pad {
+      block-size: 130px;
+    }
+
+    .dialog-theme {
+      --cb-bg: rgb(232, 245, 255);
+      --cb-picker-bg: var(--cb-bg);
+      --cb-color: rgb(12, 44, 72);
+      padding: 0.75rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="theme" id="theme">
+    <label for="theme-select">Themed fruit</label>
+    <select id="theme-select" name="theme-select">
+      <option value="">Choose</option>
+      <option value="apple">Apple</option>
+      <option value="banana">Banana</option>
+    </select>
+  </div>
+
+  <div class="rtl-context" id="rtl-context" dir="rtl">
+    <label>
+      City
+      <input id="rtl-input" name="rtl-input" list="rtl-cities">
+    </label>
+    <datalist id="rtl-cities">
+      <option value="Brussels"></option>
+      <option value="Paris"></option>
+    </datalist>
+  </div>
+
+  <div class="scroller" id="scroller">
+    <div class="scroll-pad"></div>
+    <label for="scroll-select">Scrolling fruit</label>
+    <select id="scroll-select" name="scroll-select">
+      <option value="">Choose</option>
+      <option value="apple">Apple</option>
+      <option value="banana">Banana</option>
+    </select>
+    <div class="scroll-pad"></div>
+  </div>
+
+  <button id="open-dialog" type="button">Open dialog</button>
+  <dialog id="context-dialog">
+    <div class="dialog-theme" id="dialog-theme">
+      <label for="dialog-select">Dialog fruit</label>
+      <select id="dialog-select" name="dialog-select">
+        <option value="">Choose</option>
+        <option value="apple">Apple</option>
+        <option value="banana">Banana</option>
+      </select>
+    </div>
+  </dialog>
+
+  <script>
+    document.getElementById("open-dialog").addEventListener("click", () => {
+      document.getElementById("context-dialog").showModal();
+    });
+  </script>
+  <script type="module" src="../../src/define.js"></script>
+</body>
+</html>

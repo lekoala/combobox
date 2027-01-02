@@ -41,19 +41,78 @@ test.describe("label/description accessibility transfer", () => {
     expect(after.discKept).toBe("disc-real-label");
   });
 
-  test("wrapped label (no for) names the combobox without an id", async ({ page }) => {
+  test("wrapped label (no for) names the combobox through a generated copy", async ({ page }) => {
     test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
 
     await init(page, "wrapped");
+    const input = page.locator(control("wrapped"));
+    await expect(input).toHaveAccessibleName("Wrapped");
     const state = await page.evaluate(() => {
       const input = document.querySelector("#wrapped + .cb-control .cb-input");
+      const copy = document.getElementById(input.getAttribute("aria-labelledby"));
       return {
-        labelledby: input.getAttribute("aria-labelledby"),
-        wrapHasId: document.getElementById("wrapped-wrap").id,
+        copyHidden: copy.hidden,
+        copyText: copy.textContent,
+        copyInsideControl: copy.parentElement === input.parentElement,
       };
     });
-    expect(state.labelledby).toBe("wrapped-wrap");
-    expect(state.wrapHasId).toBe("wrapped-wrap");
+    expect(state).toEqual({ copyHidden: true, copyText: "Wrapped", copyInsideControl: true });
+  });
+
+  test("option clicks inside a wrapping label do not retrigger label activation", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
+
+    await init(page, "wrapped");
+    const input = page.locator(control("wrapped"));
+    await input.click();
+    await expect(page.locator(".cb-popover:visible")).toHaveCount(1);
+    await page.locator(".cb-popover:visible .cb-option", { hasText: "Wizard" }).click();
+
+    await expect(page.locator(".cb-popover:visible")).toHaveCount(0);
+    await expect(page.locator("#wrapped")).toHaveValue("w1");
+    await expect(input).toBeFocused();
+  });
+
+  test("a programmatically opened picker inside a wrapping label stays closed after selection", async ({
+    page,
+  }) => {
+    test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
+
+    await init(page, "wrapped");
+    await page.evaluate(async () => {
+      const combo = Combobox.getInstance(document.getElementById("wrapped"));
+      await combo.search("", { show: true });
+    });
+    await expect(page.locator(".cb-popover:visible")).toHaveCount(1);
+    await page.locator(".cb-popover:visible .cb-option", { hasText: "Wizard" }).click();
+
+    await expect(page.locator(".cb-popover:visible")).toHaveCount(0);
+    await expect(page.locator("#wrapped")).toHaveValue("w1");
+  });
+
+  test("refresh recomputes a wrapping label copy", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
+
+    await init(page, "wrapped");
+    const input = page.locator(control("wrapped"));
+    await expect(input).toHaveAccessibleName("Wrapped");
+    await page.evaluate(() => {
+      const label = document.getElementById("wrapped-wrap");
+      label.querySelector("span").textContent = "Updated wrapped label";
+      Combobox.getInstance(document.getElementById("wrapped")).refresh();
+    });
+
+    await expect(input).toHaveAccessibleName("Updated wrapped label");
+  });
+
+  test("picker contents inside a wrapping label stay out of the accessible name", async ({ page }) => {
+    test.skip(!(await modernSupported(page)), "Modern Popover + floating placement support is required");
+
+    await init(page, "wrapped");
+    const input = page.locator(control("wrapped"));
+    await input.fill("zzzz");
+    await expect(page.locator(".cb-popover:visible .cb-empty")).toHaveCount(1);
+    await expect(input).toHaveAccessibleName("Wrapped");
   });
 
   test("aria-label is used as fallback when there is no label association", async ({ page }) => {

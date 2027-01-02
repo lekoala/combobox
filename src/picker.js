@@ -1,9 +1,11 @@
 import { autoUpdate, reposition } from "@lekoala/floating";
 
 /**
- * Typography properties copied from the interaction input. The popover lives in
- * the top layer and inherits from its DOM parent, so the font shorthand alone
- * is not enough (it can be empty).
+ * Typography properties copied from the interaction input when they are
+ * specific to the control. Values inherited by the popover itself are left
+ * alone so they keep following its DOM context; a copied value would freeze
+ * them until the next opening. The font shorthand alone is not enough (it can
+ * be empty).
  */
 const TYPOGRAPHY = [
   "font-family",
@@ -43,12 +45,11 @@ export class Picker {
   /**
    * @param {Object} options
    * @param {HTMLElement} options.anchor The floating reference
-   * @param {HTMLInputElement} options.input The interaction input (typography and popover source)
    * @param {boolean} options.isMultiple
    * @param {number} options.id Instance id used for the listbox id
-   * @param {Element} options.source Source element, used to stay inside an ancestor <dialog>
+   * @param {HTMLElement} options.mountAfter Control or interaction input after which the popover is inserted
    */
-  constructor({ anchor, input, isMultiple, id, source }) {
+  constructor({ anchor, isMultiple, id, mountAfter }) {
     const popover = document.createElement("div");
     popover.className = "cb-popover";
     popover.popover = "manual";
@@ -65,16 +66,10 @@ export class Picker {
     status.setAttribute("aria-live", "polite");
 
     popover.append(listbox, status);
-    // Popover renders in the top layer, but a modal <dialog> makes everything
-    // outside it (including a body-level popover) inert. Stay a descendant of
-    // an ancestor dialog so the picker stays interactive inside showModal().
-    const dialog = source.closest("dialog");
-    (dialog || document.body).append(popover);
-
-    const typography = getComputedStyle(input);
-    for (const property of TYPOGRAPHY) {
-      popover.style.setProperty(property, typography.getPropertyValue(property));
-    }
+    // The popover renders in the top layer without leaving the widget's DOM
+    // context: theme islands, direction and modal-dialog interaction follow
+    // the same subtree as the control it belongs to.
+    mountAfter.after(popover);
 
     this.#popover = popover;
     this.#listbox = listbox;
@@ -103,12 +98,33 @@ export class Picker {
   }
 
   /**
+   * Copy only typography that the control adds over what the popover already
+   * inherits. Clearing first also makes a later opening drop a copy whose
+   * control-specific override has since been removed.
+   * @param {HTMLInputElement} input
+   */
+  #syncTypography(input) {
+    for (const property of TYPOGRAPHY) {
+      this.#popover.style.removeProperty(property);
+    }
+    const controlStyle = getComputedStyle(input);
+    const popoverStyle = getComputedStyle(this.#popover);
+    for (const property of TYPOGRAPHY) {
+      const value = controlStyle.getPropertyValue(property);
+      if (value !== popoverStyle.getPropertyValue(property)) {
+        this.#popover.style.setProperty(property, value);
+      }
+    }
+  }
+
+  /**
    * Open the popover and freeze the coordinate model for this opening. The
    * caller owns the cancellable beforeopen gate; this method assumes it passed.
    * @param {"viewport" | "document"} space
    * @param {HTMLInputElement} input
    */
   open(space, input) {
+    this.#syncTypography(input);
     // `source` anchors the light-dismiss/return-focus origin where supported;
     // older engines ignore the options bag.
     try {

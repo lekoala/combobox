@@ -56,7 +56,7 @@ The main browser topics are:
 | Native controls and browser integration | `input-datalist`, `disabled`, `readonly`, `autofill` |
 | Accessibility and language | `accessibility`, `aria`, `i18n`, `forced-colors`, `reduced-motion` |
 | Filtering and search | `beforefilter`, `filter-modes`, `fuzzy` |
-| Picker interaction | `picker-keyboard`, `keyboard-tab`, `touch`, `popover-dialog`, `toggle-selected`, `projection` |
+| Picker interaction | `picker-keyboard`, `keyboard-tab`, `touch`, `popover-dialog`, `popover-context`, `toggle-selected`, `projection` |
 | Chips | `chips-keyboard`, `chips-remove`, `chip-class` |
 | Placement and presentation | `coordinate-space`, `layout`, `css-polish`, `rtl`, `placeholder`, `titles` |
 | Documentation and security | `docs-recipe`, `xss` |
@@ -398,7 +398,7 @@ For device checks, record the Safari and OS versions alongside the results.
 
 - Safari on macOS and the oldest Safari version you need to support. Check focus, Tab, selection, the picker in a modal dialog, and form validation.
 - Safari on iPhone. Tap an option, remove a chip, tap outside, scroll with the picker open, and show or hide the software keyboard.
-- VoiceOver on iPhone. Open the picker, swipe to an option and activate it. WebKit tracks an open issue in Safari 18 where VoiceOver skips a listbox mounted outside the combobox subtree. Reproduction with this component's top-layer picker still needs device testing. [WebKit bug 289338](https://bugs.webkit.org/show_bug.cgi?id=289338)
+- VoiceOver on iPhone. Open the picker, swipe to an option and activate it. The picker now stays inside the widget subtree, but VoiceOver behavior of a top-layer listbox still needs device testing. [WebKit bug 289338](https://bugs.webkit.org/show_bug.cgi?id=289338)
 
 ## S. Security / renderer safety
 
@@ -422,6 +422,7 @@ Prior-art security corpora cover original values, group labels, option labels/va
 - [x] picker anchors to whole control, not residual inline input width after chips (`layout.spec.js`).
 - [x] picker flips when viewport lacks block-end space (`layout.spec.js` bottom-anchored control).
 - [x] input group/floating label/table/modal/overflow containers do not clip picker (`layout.spec.js` + `popover-dialog.spec.js` for modal/overflow).
+- [x] the popover stays in the widget DOM context: dynamic theme custom properties and typography, local RTL direction, wrapping-label custom-property inheritance, stable wrapping-label accessible names, dialog theme islands, scrollable-container alignment, input/control sibling placement and selection without label reactivation (`popover-context.spec.js` + `accessibility.spec.js`).
 - [x] open pickers follow scroll/resize updates through `@lekoala/floating` (`layout.spec.js`: the picker stays attached to its reference after a page scroll).
 - [x] the main demo's in-flow pickers follow root scrolling before the next placement update and still select into the native source (`test/dist/demo.spec.js`).
 - [x] touch taps activate picker rows and remove chips in Chromium and WebKit while the filter keeps focus during multiple selection (`touch.spec.js`).

@@ -562,7 +562,7 @@
     #anchor;
     #stopAutoUpdate = null;
     #space = "viewport";
-    constructor({ anchor, input, isMultiple, id, source }) {
+    constructor({ anchor, isMultiple, id, mountAfter }) {
       const popover = document.createElement("div");
       popover.className = "cb-popover";
       popover.popover = "manual";
@@ -577,12 +577,7 @@
       status.setAttribute("role", "status");
       status.setAttribute("aria-live", "polite");
       popover.append(listbox, status);
-      const dialog = source.closest("dialog");
-      (dialog || document.body).append(popover);
-      const typography = getComputedStyle(input);
-      for (const property of TYPOGRAPHY) {
-        popover.style.setProperty(property, typography.getPropertyValue(property));
-      }
+      mountAfter.after(popover);
       this.#popover = popover;
       this.#listbox = listbox;
       this.#status = status;
@@ -600,7 +595,21 @@
     get isOpen() {
       return this.#popover.matches(":popover-open");
     }
+    #syncTypography(input) {
+      for (const property of TYPOGRAPHY) {
+        this.#popover.style.removeProperty(property);
+      }
+      const controlStyle = getComputedStyle(input);
+      const popoverStyle = getComputedStyle(this.#popover);
+      for (const property of TYPOGRAPHY) {
+        const value = controlStyle.getPropertyValue(property);
+        if (value !== popoverStyle.getPropertyValue(property)) {
+          this.#popover.style.setProperty(property, value);
+        }
+      }
+    }
     open(space, input) {
+      this.#syncTypography(input);
       try {
         this.#popover.showPopover({ source: input });
       } catch {
@@ -1115,6 +1124,7 @@
     #closeEpoch = 0;
     #searchEpoch = 0;
     #boundLabelClicks = new WeakSet;
+    #wrappedLabelCopy = null;
     #splitTokens = prepareTokenSplitter([]);
     #original;
     #chipOptions = new WeakMap;
@@ -1235,10 +1245,9 @@
           this.anchor = requestedAnchor instanceof HTMLElement ? requestedAnchor : view.control || view.input;
           this.#picker = new Picker({
             anchor: this.anchor,
-            input: this.#inputEl(),
             isMultiple: this.isMultiple,
             id: this.id,
-            source: this.source
+            mountAfter: view.control || view.input
           });
           this.#inputEl().setAttribute("role", "combobox");
           this.#inputEl().setAttribute("aria-autocomplete", "list");
@@ -1424,28 +1433,63 @@
         input.setAttribute("aria-describedby", describedBy);
       }
     }
+    #wrappingLabelText(label) {
+      const parts = [];
+      const visit = (parent) => {
+        for (const child of parent.childNodes) {
+          if (child === this.source || child === this.control || child === this.popover)
+            continue;
+          if (child.nodeType === Node.TEXT_NODE) {
+            parts.push(child.nodeValue ?? "");
+            continue;
+          }
+          if (!(child instanceof Element))
+            continue;
+          if (child.matches("button, input, meter, progress, script, select, style, template, textarea"))
+            continue;
+          if (child instanceof HTMLElement && (child.hidden || child.getAttribute("aria-hidden") === "true"))
+            continue;
+          visit(child);
+        }
+      };
+      visit(label);
+      return parts.join(" ").replace(/\s+/g, " ").trim();
+    }
     #copyLabeledNames(input) {
-      const labels = [];
+      const explicitLabels = [];
       if (this.source.id) {
-        labels.push(...document.querySelectorAll(`label[for="${CSS.escape(this.source.id)}"]`));
+        explicitLabels.push(...document.querySelectorAll(`label[for="${CSS.escape(this.source.id)}"]`));
       }
       const wrapped = this.source.closest("label");
-      if (wrapped)
-        labels.push(wrapped);
       const seen = new Set;
-      const boundLabels = labels.filter((label) => {
+      const boundLabels = [...explicitLabels, ...wrapped ? [wrapped] : []].filter((label) => {
         if (seen.has(label))
           return false;
         seen.add(label);
         return true;
       });
-      const labelIds = boundLabels.map((label, index) => {
+      const labelIds = explicitLabels.map((label, index) => {
         if (!label.id) {
           label.id = `combobox-label-${this.id}-${index}`;
           this.#original.inventedLabels.push({ label, id: label.id });
         }
         return label.id;
       });
+      if (wrapped) {
+        const text = this.#wrappingLabelText(wrapped);
+        if (text) {
+          if (!this.#wrappedLabelCopy) {
+            this.#wrappedLabelCopy = document.createElement("span");
+            this.#wrappedLabelCopy.hidden = true;
+            this.#wrappedLabelCopy.id = `combobox-wrapped-label-${this.id}`;
+          }
+          this.#wrappedLabelCopy.textContent = text;
+          if (!this.#wrappedLabelCopy.isConnected && input.parentNode === this.control) {
+            input.after(this.#wrappedLabelCopy);
+          }
+          labelIds.push(this.#wrappedLabelCopy.id);
+        }
+      }
       if (labelIds.length)
         input.setAttribute("aria-labelledby", labelIds.join(" "));
       for (const label of boundLabels) {
@@ -1453,6 +1497,8 @@
           continue;
         this.#boundLabelClicks.add(label);
         label.addEventListener("click", (event) => {
+          if (this.popover && event.composedPath().includes(this.popover))
+            return;
           event.preventDefault();
           this.#inputEl().focus();
         }, { signal: this.#abortController.signal });
@@ -1795,10 +1841,11 @@
         return;
       }
       if (event.type === "click") {
-        if (this.#isLocked())
-          return;
         const option = target.closest(".cb-option");
         if (!option)
+          return;
+        event.preventDefault();
+        if (this.#isLocked())
           return;
         if (option.classList.contains("cb-create")) {
           const query = this.#inputEl().value.trim();
